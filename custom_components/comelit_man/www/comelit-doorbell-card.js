@@ -454,7 +454,10 @@ class ComelitDoorbellCard extends HTMLElement {
       chip.classList.remove("mic-unavailable");
       chip.style.cursor = "pointer";
     } else {
-      chip.textContent = "🎤 mic needs HTTPS — use the cloud URL to talk";
+      // Plain http can never get a mic; on https the user (or the OS) refused it.
+      chip.textContent = window.isSecureContext
+        ? "🎤 mic blocked — allow microphone access to talk"
+        : "🎤 mic needs HTTPS — open Home Assistant via an https:// address to talk";
       chip.classList.add("mic-unavailable");
       chip.classList.remove("mic-on");
       chip.style.cursor = "default";
