@@ -17,7 +17,8 @@ class Door:
     output_index: int
     secure_mode: bool = False
     is_actuator: bool = False
-    module_index: int = 0
+    # Actuator module on the bus; 255 is the panel's built-in actuator.
+    module_index: int = 255
 
 
 @dataclass

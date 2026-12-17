@@ -262,3 +262,34 @@ class TestEncodeCallAccepted:
         """encode_call_accepted embeds caller address."""
         msg = encode_call_accepted("SB0000061", "SB000006", 0x12345678)
         assert b"SB0000061\x00" in msg
+
+
+class TestActuatorBody:
+    """OPEN_ACTUATOR body: opcode 0x0020, module, output (issue #5)."""
+
+    def test_builtin_actuator_keeps_captured_bytes(self):
+        from custom_components.comelit_man.protocol import actuator_body
+
+        assert actuator_body(255, 1) == bytes([0x00, 0x20, 0xFF, 0x01])
+        # The captured frame always said output 1 for the built-in actuator.
+        assert actuator_body(255, 0) == bytes([0x00, 0x20, 0xFF, 0x01])
+
+    def test_external_module_uses_its_own_module_and_output(self):
+        from custom_components.comelit_man.protocol import actuator_body
+
+        assert actuator_body(1, 1) == bytes([0x00, 0x20, 0x01, 0x01])
+        assert actuator_body(3, 2) == bytes([0x00, 0x20, 0x03, 0x02])
+
+    def test_init_default_is_unchanged(self):
+        from custom_components.comelit_man.protocol import encode_actuator_init
+
+        frame = encode_actuator_init("SB000012", 1, "SB000001")
+        assert frame[:12] == bytes([0xC0, 0x18, 0x45, 0xBE, 0x8F, 0x5C, 0x00, 0x04, 0x00, 0x20, 0xFF, 0x01])
+        assert frame[12:16] == b"\xff\xff\xff\xff"
+        assert frame[16:] == b"SB0000121\x00SB000001\x00\x00"
+
+    def test_init_with_module(self):
+        from custom_components.comelit_man.protocol import encode_actuator_init
+
+        frame = encode_actuator_init("SB000012", 1, "SB000001", module_index=1)
+        assert frame[8:12] == bytes([0x00, 0x20, 0x01, 0x01])
