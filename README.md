@@ -139,9 +139,17 @@ answer_entity: button.comelit_intercom_answer_doorbell
 stop_entity: button.comelit_intercom_stop_video_feed
 door_entity: button.comelit_intercom_entrance_lock  # optional — a button or lock entity
 dismiss_after: 30  # optional, default 30s
+idle_camera_entity: camera.front_door  # optional — picture shown while idle
+idle_refresh: 5  # optional, seconds between idle pictures (default 5)
+live_timeout: 120  # optional, seconds a "View live" call lasts (default 120)
+live_sound: true  # optional — false starts View live muted
+show_live_button: true  # optional — false hides "View live"
 ```
 
-States: **Idle** (thumbnail + doorbell badge) → **Ringing** (live video muted + Answer / Open Door / Dismiss) → **Answered** (video + entrance audio, mic chip, hang-up).
+States: **Idle** (picture + doorbell badge + **View live**) → **Ringing** (live video muted + Answer / Open Door / Dismiss) → **Answered** (video + entrance audio, mic chip, Open Door, Hang up).
+
+- **Idle picture:** the intercom has no picture outside a call, so on its own the idle card shows a grey placeholder. Set `idle_camera_entity` to a camera that covers the door (e.g. a security camera) to show its snapshot instead, refreshed every `idle_refresh` seconds while the card is visible.
+- **View live:** calls the intercom from the idle card: live video with the entrance audio (tap the 🔊 chip to mute), **Open Door** and **Hang up**. Talking back is only available on answered rings. The call ends after `live_timeout` seconds, or 10 s after the door opens.
 
 **Two-way audio / microphone:** browsers only allow microphone capture on a secure (HTTPS) origin — this is a Chromium rule with no workaround, and it applies inside the companion app too. In practice:
 
