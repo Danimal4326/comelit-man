@@ -6,8 +6,9 @@
  *           security camera covering the door, refreshed every
  *           `idle_refresh` seconds) — the intercom itself has no picture
  *           outside a call, so `camera_entity` alone shows a placeholder.
- * Live:     "View live" calls the intercom (video only — the panel sends no
- *           audio on calls it did not place) with "Open Door" and hang-up.
+ * Live:     "View live" calls the intercom: video plus the door's audio
+ *           (🔊 chip mutes it), with "Open Door" and hang-up.  Talking back
+ *           is not wired for calls Home Assistant places.
  *           Ends after `live_timeout` seconds, or 10 s after the door opens.
  * Ringing:  Live WebRTC video (muted) + pulsing icon + "Answer" / "Dismiss".
  *           Auto-dismisses after `dismiss_after` seconds (default 30).
@@ -42,6 +43,7 @@
  *     idle_refresh:    5    # optional, seconds between idle pictures
  *     live_timeout:    120  # optional, seconds a "View live" call lasts
  *     show_live_button: true # optional — false hides "View live"
+ *     live_sound:      true # optional — false starts View live muted
  */
 class ComelitDoorbellCard extends HTMLElement {
   constructor() {
@@ -54,6 +56,7 @@ class ComelitDoorbellCard extends HTMLElement {
     this._onLocationChanged = null;
     this._thumbTs = 0;
     this._thumbInterval = null;
+    this._liveSound = false;
     // WebRTC session state
     this._pc = null;
     this._unsub = null;
@@ -181,6 +184,12 @@ class ComelitDoorbellCard extends HTMLElement {
   _viewLive() {
     if (this._state !== "idle") return;
     this._state = "live";
+    // The panel sends door audio on calls we place; play it unless the
+    // user muted it.  This click is the gesture autoplay needs.
+    this._liveSound = this._config.live_sound !== false;
+    const video = this.shadowRoot.getElementById("stream");
+    if (video) video.muted = !this._liveSound;
+    this._updateSoundChip();
     this._updateView();
     this._clearDismissTimer();
     const liveMs = (this._config.live_timeout ?? 120) * 1000;
@@ -314,8 +323,17 @@ class ComelitDoorbellCard extends HTMLElement {
         if (video.srcObject !== stream) {
           video.srcObject = stream;
         }
-        video.muted = this._state !== "answered";
-        video.play().catch(() => {});
+        video.muted = !(this._state === "answered" || (this._state === "live" && this._liveSound));
+        video.play().catch(() => {
+          // iOS may refuse unmuted autoplay; fall back to muted video and
+          // let the speaker chip (a user gesture) turn sound on.
+          if (!video.muted) {
+            video.muted = true;
+            this._liveSound = false;
+            this._updateSoundChip();
+            video.play().catch(() => {});
+          }
+        });
         this._setStatus("");
       };
 
@@ -505,6 +523,23 @@ class ComelitDoorbellCard extends HTMLElement {
       chip.classList.remove("mic-on");
       chip.style.cursor = "default";
     }
+  }
+
+  _toggleLiveSound() {
+    const video = this.shadowRoot.getElementById("stream");
+    this._liveSound = !this._liveSound;
+    if (video) {
+      video.muted = !this._liveSound;
+      video.play().catch(() => {});
+    }
+    this._updateSoundChip();
+  }
+
+  _updateSoundChip() {
+    const chip = this.shadowRoot.getElementById("sound-chip");
+    if (!chip) return;
+    chip.textContent = this._liveSound ? "🔊 sound on" : "🔈 tap to hear";
+    chip.classList.toggle("mic-on", !!this._liveSound);
   }
 
   _setStatus(text) {
@@ -733,6 +768,12 @@ class ComelitDoorbellCard extends HTMLElement {
           background: rgba(211,47,47,0.85); color: #fff;
           font-size: 12px; font-weight: 600; letter-spacing: 0.04em;
         }
+        .sound-chip {
+          padding: 6px 12px; border-radius: 14px;
+          background: rgba(0,0,0,0.6); color: #fff;
+          font-size: 12px; user-select: none; cursor: pointer;
+        }
+        .sound-chip.mic-on { background: rgba(76,175,80,0.85); }
         .live-bar {
           position: absolute; bottom: 8px; left: 8px; right: 8px;
           display: flex; align-items: center; gap: 8px;
@@ -789,6 +830,7 @@ class ComelitDoorbellCard extends HTMLElement {
           <div id="live-overlay" style="display:none">
             <div class="live-badge">LIVE</div>
             <div class="live-bar">
+              <div id="sound-chip" class="sound-chip"></div>
               <button class="door-btn-small" id="live-door-btn" style="display:none">Open Door</button>
               <button class="hangup-btn-small" id="live-hangup-btn">Hang up</button>
             </div>
@@ -812,6 +854,9 @@ class ComelitDoorbellCard extends HTMLElement {
     this.shadowRoot
       .getElementById("answered-hangup-btn")
       .addEventListener("click", () => this._dismiss());
+    this.shadowRoot
+      .getElementById("sound-chip")
+      .addEventListener("click", () => this._toggleLiveSound());
     this.shadowRoot
       .getElementById("live-hangup-btn")
       .addEventListener("click", () => this._dismiss());
