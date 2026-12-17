@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **Doorbell card idle picture** — new `idle_camera_entity` (with `idle_refresh`, default 5 s) shows another camera's snapshot while nothing rings. The intercom has no picture outside a call, so the idle card used to show only a grey placeholder. The picture loads off-screen first and only refreshes while the card is visible
+- **Doorbell card "View live"** — places a video call to the intercom from the idle card, with **Open Door** and **Hang up**. Video only (the panel sends no audio on calls it did not place). Ends after `live_timeout` (default 120 s); `show_live_button: false` hides it
+- **Hang up button** — an answered call now has a labelled red Hang up button next to Open Door
+- **Card goes idle 10 s after Open Door**, matching the integration ending the call, instead of the stream retry placing a new call
+
 ## 1.7.0
 
 ### Bug fixes
