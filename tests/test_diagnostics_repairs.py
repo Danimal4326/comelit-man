@@ -105,3 +105,34 @@ class TestRepairs:
     async def test_unknown_issue_raises_value_error(self):
         with pytest.raises(ValueError, match="Unknown issue"):
             await async_create_fix_flow(MagicMock(), "nonexistent_issue", None)
+
+
+@pytest.mark.asyncio
+async def test_diagnostics_list_door_config():
+    """Each door's addressing is in diagnostics (needed to debug actuators, issue #5)."""
+    from custom_components.comelit_man.models import Door
+
+    entry = _make_entry(has_config=True)
+    entry.runtime_data.device_config.doors = [
+        Door(id=0, index=0, name="Serratura", apt_address="SB100001", output_index=0),
+        Door(
+            id=1,
+            index=1,
+            name="Attuatore generico",
+            apt_address="SB000001",
+            output_index=1,
+            is_actuator=True,
+            module_index=1,
+        ),
+    ]
+    result = await async_get_config_entry_diagnostics(MagicMock(), entry)
+    doors = result["device_config"]["doors"]
+    assert doors[1] == {
+        "name": "Attuatore generico",
+        "apt_address": "SB000001",
+        "output_index": 1,
+        "module_index": 1,
+        "is_actuator": True,
+        "secure_mode": False,
+    }
+    assert doors[0]["is_actuator"] is False

@@ -44,10 +44,17 @@ async def open_door(
     client: IconaBridgeClient,
     config: DeviceConfig,
     door: Door,
+    *,
+    separate_connection: bool = False,
 ) -> None:
+    """Open a door or actuator.
+
+    ``separate_connection`` always uses a transient connection of its own, so
+    a running call's CTPP channel is neither written to nor read from.
+    """
     opened_channel = False
     try:
-        ctpp = client.get_channel("CTPP")
+        ctpp = None if separate_connection else client.get_channel("CTPP")
         opened_channel = ctpp is None
         if ctpp is None:
             client = IconaBridgeClient(host, port)
@@ -113,7 +120,7 @@ async def _open_door_on_channel(client: IconaBridgeClient, channel: Channel, con
     apt_addr = config.apt_address
     our_addr = f"{config.apt_address}{config.apt_subaddress}"
     # Phase B: Open door + confirm
-    init_open = encode_actuator_init(apt_addr, door.output_index, door.apt_address)
+    init_open = encode_actuator_init(apt_addr, door.output_index, door.apt_address, door.module_index)
     if door.is_actuator is False:
         await _send_open_and_confirm(client, channel, our_addr, door)
         init_open = encode_door_init(our_addr, door.output_index, door.apt_address)

@@ -23,6 +23,17 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Comelit
                 "apt_subaddress": coordinator.device_config.apt_subaddress,
                 "caller_address": coordinator.device_config.caller_address,
                 "door_count": len(coordinator.device_config.doors),
+                "doors": [
+                    {
+                        "name": door.name,
+                        "apt_address": door.apt_address,
+                        "output_index": door.output_index,
+                        "module_index": door.module_index,
+                        "is_actuator": door.is_actuator,
+                        "secure_mode": door.secure_mode,
+                    }
+                    for door in coordinator.device_config.doors
+                ],
                 "camera_count": len(coordinator.device_config.cameras),
             }
             if coordinator.device_config

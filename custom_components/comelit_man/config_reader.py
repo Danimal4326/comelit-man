@@ -77,7 +77,7 @@ def _parse_config(data: dict[str, Any]) -> DeviceConfig:
                 output_index=item.get("output-index", 0),
                 secure_mode=item.get("secure-mode", False),
                 is_actuator=True,
-                module_index=item.get("module-index", 0),
+                module_index=item.get("module-index", 255),
             )
         )
 
@@ -93,5 +93,14 @@ def _parse_config(data: dict[str, Any]) -> DeviceConfig:
             )
         )
 
+    for door in config.doors:
+        _LOGGER.debug(
+            "Door %r: apt-address=%s output-index=%d module-index=%d actuator=%s",
+            door.name,
+            door.apt_address,
+            door.output_index,
+            door.module_index,
+            door.is_actuator,
+        )
     _LOGGER.info("Parsed config: %d doors, %d cameras", len(config.doors), len(config.cameras))
     return config

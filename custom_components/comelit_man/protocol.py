@@ -272,16 +272,37 @@ def encode_door_init(
     return bytes(buf)
 
 
+# Body of the actuator frame every implementation copied from one capture of
+# the panel's built-in actuator: OPEN_ACTUATOR (0x0020), module 255, output 1.
+_BUILTIN_ACTUATOR_BODY = bytes([0x00, 0x20, 0xFF, 0x01])
+_OP_OPEN_ACTUATOR = 0x0020
+
+
+def actuator_body(module_index: int, output_index: int) -> bytes:
+    """Return the 4-byte OPEN_ACTUATOR body: opcode, module, output.
+
+    The built-in actuator (module 255) keeps the captured bytes exactly, so
+    installations where it already works see no change.  An external
+    actuator module (e.g. bus address 1) is addressed with its own module
+    and output from the panel's ``actuator-address-book``; the fixed
+    ``FF 01`` never reached it (issue #5).
+    """
+    if module_index == 255:
+        return _BUILTIN_ACTUATOR_BODY
+    return struct.pack(">HBB", _OP_OPEN_ACTUATOR, module_index & 0xFF, output_index & 0xFF)
+
+
 def encode_actuator_init(
     apt_address: str,
     output_index: int,
     actuator_apt_address: str,
+    module_index: int = 255,
 ) -> bytes:
-    """Encode actuator init message (alternative door type)."""
+    """Encode the OPEN_ACTUATOR frame (the command that fires an actuator)."""
     buf = bytearray()
     buf += bytes([0xC0, 0x18, 0x45, 0xBE])
     buf += bytes([0x8F, 0x5C, 0x00, 0x04])
-    buf += bytes([0x00, 0x20, 0xFF, 0x01])
+    buf += actuator_body(module_index, output_index)
     buf += bytes([0xFF, 0xFF, 0xFF, 0xFF])
     buf += _null_terminated(f"{apt_address}{output_index}")
     buf += _null_terminated(actuator_apt_address)

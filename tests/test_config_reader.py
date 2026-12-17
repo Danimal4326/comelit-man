@@ -166,3 +166,10 @@ class TestGetDeviceConfig:
         await get_device_config(client)
 
         client.open_channel.assert_called_once_with("UCFG", ChannelType.UCFG)
+
+
+def test_actuator_without_module_index_defaults_to_builtin():
+    """A missing module-index means the panel's built-in actuator (255)."""
+    actuators = [{"id": 3, "name": "Gate", "apt-address": "SB100003", "output-index": 1}]
+    config = _parse_config(_vip_payload(actuator_book=actuators))
+    assert config.doors[0].module_index == 255
