@@ -1,12 +1,12 @@
 /**
  * Comelit Doorbell Card — answer station for doorbell ring events.
  *
- * Idle:     Still picture with a doorbell badge and a "View live" button.
+ * Idle:     Still picture with a doorbell badge and a "Start call" button.
  *           The picture comes from `idle_camera_entity` when set (e.g. a
  *           security camera covering the door, refreshed every
  *           `idle_refresh` seconds) — the intercom itself has no picture
  *           outside a call, so `camera_entity` alone shows a placeholder.
- * Live:     "View live" calls the intercom: video plus the door's audio
+ * Live:     "Start call" calls the intercom: video plus the door's audio
  *           (🔊 chip mutes it), with "Open Door" and hang-up.  Talking back
  *           is not wired for calls Home Assistant places.
  *           Ends after `live_timeout` seconds, or 10 s after the door opens.
@@ -41,9 +41,13 @@
  *     dismiss_after:   30   # optional, seconds
  *     idle_camera_entity: camera.front_door   # optional idle picture
  *     idle_refresh:    5    # optional, seconds between idle pictures
- *     live_timeout:    120  # optional, seconds a "View live" call lasts
- *     show_live_button: true # optional — false hides "View live"
- *     live_sound:      true # optional — false starts View live muted
+ *     idle_mode:       snapshot # optional — "live" streams idle_camera_entity
+ *                              while idle (HA's own player: WebRTC/HLS),
+ *                              falling back to snapshots if it can't stream
+ *     live_timeout:    120  # optional, seconds a "Start call" call lasts
+ *     show_live_button: true # optional — false hides "Start call"
+ *     live_button_text: "📞 Start call" # optional — the button's label
+ *     live_sound:      true # optional — false starts the call muted
  */
 class ComelitDoorbellCard extends HTMLElement {
   constructor() {
@@ -56,6 +60,10 @@ class ComelitDoorbellCard extends HTMLElement {
     this._onLocationChanged = null;
     this._thumbTs = 0;
     this._thumbInterval = null;
+    this._idleStream = null; // <ha-camera-stream> while idle_mode is live
+    this._idleStreamFailed = false;
+    this._idleStreamMounting = false;
+    this._onVisibility = null;
     this._liveSound = false;
     // WebRTC session state
     this._pc = null;
@@ -78,6 +86,8 @@ class ComelitDoorbellCard extends HTMLElement {
     if (!config.doorbell_entity) {
       throw new Error("Missing required config: doorbell_entity");
     }
+    this._unmountIdleStream();
+    this._idleStreamFailed = false;
     this._config = config;
     this._render();
     this._thumbTs = 0;
@@ -88,6 +98,11 @@ class ComelitDoorbellCard extends HTMLElement {
     this._hass = hass;
     this._checkDoorbellState();
     if (this._state === "idle") this._refreshThumbnail();
+    if (this._idleStream) {
+      this._idleStream.hass = hass;
+      const stateObj = hass.states[this._idleCameraId()];
+      if (stateObj && this._idleStream.stateObj !== stateObj) this._idleStream.stateObj = stateObj;
+    }
   }
 
   connectedCallback() {
@@ -98,12 +113,12 @@ class ComelitDoorbellCard extends HTMLElement {
     };
     window.addEventListener("location-changed", this._onLocationChanged);
     // hass updates alone are irregular; keep the idle picture current.
-    this._thumbInterval = setInterval(() => {
-      if (this._state === "idle" && !document.hidden && this._isVisible()) {
-        this._refreshThumbnail();
-      }
-    }, 1000);
+    this._thumbInterval = setInterval(() => this._idleTick(), 1000);
+    // Stop the idle stream as soon as the app goes to the background.
+    this._onVisibility = () => this._idleTick();
+    document.addEventListener("visibilitychange", this._onVisibility);
     this._refreshThumbnail(true);
+    this._idleTick();
   }
 
   disconnectedCallback() {
@@ -113,6 +128,11 @@ class ComelitDoorbellCard extends HTMLElement {
       clearInterval(this._thumbInterval);
       this._thumbInterval = null;
     }
+    if (this._onVisibility) {
+      document.removeEventListener("visibilitychange", this._onVisibility);
+      this._onVisibility = null;
+    }
+    this._unmountIdleStream();
     this._clearDismissTimer();
     if (this._state !== "idle") this._callStop();
     this._teardownWebrtc();
@@ -563,6 +583,10 @@ class ComelitDoorbellCard extends HTMLElement {
     if (!idle || !active || !ringOverlay || !answeredOverlay || !liveOverlay) return;
 
     const isActive = this._state !== "idle";
+    // The idle stream is only for the idle view: stop it before the
+    // intercom's own video starts, and bring it back afterwards.
+    if (isActive) this._unmountIdleStream();
+    else this._idleTick();
     idle.style.display = isActive ? "none" : "";
     // "block", not "" — the stylesheet defaults #active to display:none, so
     // clearing the inline style would re-hide it (the card vanished on ring).
@@ -573,8 +597,80 @@ class ComelitDoorbellCard extends HTMLElement {
     this._updateMicChip();
   }
 
+  _idleCameraId() {
+    return this._config?.idle_camera_entity || this._config?.camera_entity;
+  }
+
+  /** idle_mode: live, and the camera says it can stream (CameraEntityFeature.STREAM). */
+  _wantsIdleStream() {
+    if (this._config?.idle_mode !== "live" || this._idleStreamFailed || !this._hass) return false;
+    const stateObj = this._hass.states[this._idleCameraId()];
+    return !!stateObj && stateObj.state !== "unavailable" && ((stateObj.attributes?.supported_features ?? 0) & 2) !== 0;
+  }
+
+  /** Runs every second and on visibility changes: stream, or snapshot. */
+  _idleTick() {
+    const showing = this._state === "idle" && !document.hidden && this._isVisible();
+    if (showing && this._wantsIdleStream()) {
+      this._mountIdleStream();
+    } else {
+      this._unmountIdleStream();
+      if (showing) this._refreshThumbnail();
+    }
+  }
+
+  async _mountIdleStream() {
+    if (this._idleStream || this._idleStreamMounting) return;
+    const host = this.shadowRoot.getElementById("idle-stream");
+    if (!host) return;
+    this._idleStreamMounting = true;
+    try {
+      if (!(await this._ensureCameraStreamElement())) {
+        // HA's player is not available here — stay on snapshots.
+        this._idleStreamFailed = true;
+        return;
+      }
+      if (this._state !== "idle" || this._idleStream || !this._wantsIdleStream()) return;
+      const el = document.createElement("ha-camera-stream");
+      el.hass = this._hass;
+      el.stateObj = this._hass.states[this._idleCameraId()];
+      el.muted = true;
+      el.controls = false;
+      el.fitMode = "cover";
+      el.aspectRatio = 5 / 3;
+      host.appendChild(el);
+      this._idleStream = el;
+      host.style.display = "";
+    } finally {
+      this._idleStreamMounting = false;
+    }
+  }
+
+  _unmountIdleStream() {
+    const el = this._idleStream;
+    this._idleStream = null;
+    if (el) el.remove(); // removing it closes the stream
+    const host = this.shadowRoot?.getElementById("idle-stream");
+    if (host) host.style.display = "none";
+  }
+
+  /** ha-camera-stream is lazy-loaded by HA; a picture-entity card pulls it in. */
+  async _ensureCameraStreamElement() {
+    if (customElements.get("ha-camera-stream")) return true;
+    try {
+      const helpers = await window.loadCardHelpers?.();
+      helpers?.createCardElement({ type: "picture-entity", entity: this._idleCameraId(), camera_view: "live" });
+    } catch (err) {
+      /* fall through to the wait */
+    }
+    return Promise.race([
+      customElements.whenDefined("ha-camera-stream").then(() => true),
+      new Promise((resolve) => setTimeout(() => resolve(false), 5000)),
+    ]);
+  }
+
   _refreshThumbnail(force = false) {
-    const entityId = this._config?.idle_camera_entity || this._config?.camera_entity;
+    const entityId = this._idleCameraId();
     if (!this._hass || !entityId) return;
     const refreshMs = Math.max(1, this._config.idle_refresh ?? 5) * 1000;
     const now = Date.now();
@@ -617,6 +713,16 @@ class ComelitDoorbellCard extends HTMLElement {
         .thumbnail {
           width: 100%; height: 100%;
           object-fit: cover; display: block;
+        }
+
+        /* Idle live stream (idle_mode: live) sits over the snapshot */
+        #idle-stream {
+          position: absolute; inset: 0;
+          overflow: hidden;
+        }
+        #idle-stream ha-camera-stream {
+          display: block; width: 100%; height: 100%;
+          --video-max-height: 100%;
         }
 
         /* Idle overlay — subtle doorbell badge */
@@ -746,7 +852,7 @@ class ComelitDoorbellCard extends HTMLElement {
           font-size: 13px; font-weight: 500; cursor: pointer;
         }
 
-        /* Idle "View live" button */
+        /* Idle "Start call" button */
         .live-btn {
           position: absolute; right: 10px; bottom: 8px;
           padding: 8px 16px;
@@ -785,13 +891,14 @@ class ComelitDoorbellCard extends HTMLElement {
         <!-- Idle: thumbnail + subtle badge -->
         <div class="view" id="idle">
           <img class="thumbnail" id="thumbnail" />
+          <div id="idle-stream" style="display:none"></div>
           <div class="idle-overlay">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="rgba(255,255,255,0.85)">
               <path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/>
             </svg>
             Doorbell
           </div>
-          <button class="live-btn" id="live-btn">▶ View live</button>
+          <button class="live-btn" id="live-btn"></button>
         </div>
 
         <!-- Active: WebRTC stream with ringing or answered overlay -->
@@ -826,7 +933,7 @@ class ComelitDoorbellCard extends HTMLElement {
             </div>
           </div>
 
-          <!-- Live overlay (View live) -->
+          <!-- Live overlay (Start call) -->
           <div id="live-overlay" style="display:none">
             <div class="live-badge">LIVE</div>
             <div class="live-bar">
@@ -861,6 +968,7 @@ class ComelitDoorbellCard extends HTMLElement {
       .getElementById("live-hangup-btn")
       .addEventListener("click", () => this._dismiss());
     const liveBtn = this.shadowRoot.getElementById("live-btn");
+    liveBtn.textContent = this._config?.live_button_text || "📞 Start call";
     if (this._config?.show_live_button === false || !this._config?.camera_entity) {
       liveBtn.style.display = "none";
     } else {

@@ -9,13 +9,24 @@ from typing import TYPE_CHECKING, Any
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_TOKEN
+from homeassistant.helpers.selector import NumberSelector, NumberSelectorConfig, NumberSelectorMode
 
 if TYPE_CHECKING:
     from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from .auth import authenticate
 from .client import IconaBridgeClient
-from .const import CONF_CREATE_USER, CONF_ENABLE_NOTIFICATIONS, CONF_HTTP_PORT, DEFAULT_HTTP_PORT, DEFAULT_PORT, DOMAIN
+from .const import (
+    CONF_CREATE_USER,
+    CONF_DOOR_AUDIO_GAIN,
+    CONF_ENABLE_NOTIFICATIONS,
+    CONF_HTTP_PORT,
+    DEFAULT_DOOR_AUDIO_GAIN,
+    DEFAULT_HTTP_PORT,
+    DEFAULT_PORT,
+    DOMAIN,
+    MAX_DOOR_AUDIO_GAIN,
+)
 from .exceptions import (
     AuthenticationError,
 )
@@ -334,8 +345,23 @@ class ComelitLocalOptionsFlow(config_entries.OptionsFlowWithReload):
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
 
-        current = self._config_entry.options.get(CONF_ENABLE_NOTIFICATIONS, True)
+        options = self._config_entry.options
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema({vol.Required(CONF_ENABLE_NOTIFICATIONS, default=current): bool}),
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_ENABLE_NOTIFICATIONS, default=options.get(CONF_ENABLE_NOTIFICATIONS, True)): bool,
+                    vol.Required(
+                        CONF_DOOR_AUDIO_GAIN, default=options.get(CONF_DOOR_AUDIO_GAIN, DEFAULT_DOOR_AUDIO_GAIN)
+                    ): NumberSelector(
+                        NumberSelectorConfig(
+                            min=0,
+                            max=MAX_DOOR_AUDIO_GAIN,
+                            step=1,
+                            mode=NumberSelectorMode.SLIDER,
+                            unit_of_measurement="dB",
+                        )
+                    ),
+                }
+            ),
         )
