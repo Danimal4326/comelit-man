@@ -11,11 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from custom_components.comelit_man.rtp_receiver import (
-    _DOOR_AUDIO_GAIN_TABLE,
     RtpReceiver,
-    _alaw_decode,
-    _alaw_encode,
-    _alaw_gain_table,
     _build_control_packet,
 )
 
@@ -959,49 +955,17 @@ class TestAudioRouting:
         assert receiver._nal_queue.empty()
 
     def test_audio_payload_content_correct(self):
-        """PCMA in the queue is the RTP payload (12-byte header stripped), boosted."""
+        """Audio payload in queue matches the RTP payload (strips 12-byte header)."""
         receiver = RtpReceiver("127.0.0.1")
         audio_q = asyncio.Queue()
         receiver.attach_rtsp_queues(asyncio.Queue(), audio_q)
 
-        payload = bytes(range(160))
+        payload = b"\xd5" * 160
         rtp = _make_audio_rtp(8, payload)
         receiver._process_rtp(rtp)
 
         queued = audio_q.get_nowait()
-        assert queued == payload.translate(_DOOR_AUDIO_GAIN_TABLE)
-
-    def test_pcmu_payload_passes_unchanged(self):
-        """The gain table is A-law only; PCMU is queued as received."""
-        receiver = RtpReceiver("127.0.0.1")
-        audio_q = asyncio.Queue()
-        receiver.attach_rtsp_queues(asyncio.Queue(), audio_q)
-
-        payload = bytes(range(160))
-        receiver._process_rtp(_make_audio_rtp(0, payload))
-
-        assert audio_q.get_nowait() == payload
-
-
-class TestAlawGain:
-    """A-law codec helpers behind the door-audio boost."""
-
-    def test_encode_decode_round_trip(self):
-        assert all(_alaw_encode(_alaw_decode(b)) == b for b in range(256))
-
-    def test_unity_gain_is_identity(self):
-        assert _alaw_gain_table(1.0) == bytes(range(256))
-
-    def test_gain_scales_quiet_samples(self):
-        table = _alaw_gain_table(4.0)
-        for code in (0xD4, 0xD7, 0x5D):
-            before = _alaw_decode(code)
-            after = _alaw_decode(table[code])
-            assert abs(after - 4 * before) <= abs(before)
-
-    def test_gain_clamps_full_scale(self):
-        loudest = max(range(256), key=_alaw_decode)
-        assert _alaw_gain_table(4.0)[loudest] == loudest
+        assert queued == payload
 
     def test_audio_increments_packet_count(self):
         """Each audio packet increments _audio_packet_count."""

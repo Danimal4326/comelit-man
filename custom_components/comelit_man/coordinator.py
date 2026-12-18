@@ -25,7 +25,14 @@ from .auth import authenticate
 from .channels import ChannelType
 from .client import IconaBridgeClient
 from .config_reader import get_device_config
-from .const import CONF_ENABLE_NOTIFICATIONS, DOMAIN, GO2RTC_DOMAIN, GO2RTC_FALLBACK_URL
+from .const import (
+    CONF_DOOR_AUDIO_GAIN,
+    CONF_ENABLE_NOTIFICATIONS,
+    DEFAULT_DOOR_AUDIO_GAIN,
+    DOMAIN,
+    GO2RTC_DOMAIN,
+    GO2RTC_FALLBACK_URL,
+)
 from .ctpp import _CTR_INCR_BOTH, ctpp_register, ctpp_reregister
 from .door import open_door
 from .exceptions import AuthenticationError, DoorOpenError
@@ -250,6 +257,7 @@ class ComelitLocalCoordinator(DataUpdateCoordinator[DeviceConfig]):
         # Start persistent RTSP server so go2rtc can connect immediately
         if not self._rtsp_server:
             rtsp = LocalRtspServer()
+            rtsp.set_audio_gain_db(self.config_entry.options.get(CONF_DOOR_AUDIO_GAIN, DEFAULT_DOOR_AUDIO_GAIN))
             self._rtsp_url = await rtsp.start()
             self._rtsp_server = rtsp
             _LOGGER.info("Persistent RTSP server started: %s", self._rtsp_url)

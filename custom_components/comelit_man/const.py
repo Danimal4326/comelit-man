@@ -8,6 +8,10 @@ CONF_HTTP_PORT = "http_port"
 CONF_ENABLE_NOTIFICATIONS = "enable_notifications"
 # Opt-in: create a dedicated device user instead of reusing an existing token.
 CONF_CREATE_USER = "create_dedicated_user"
+# Gain in dB applied to the entrance's audio before it reaches go2rtc.
+CONF_DOOR_AUDIO_GAIN = "door_audio_gain_db"
+DEFAULT_DOOR_AUDIO_GAIN = 6
+MAX_DOOR_AUDIO_GAIN = 20
 
 DEFAULT_PORT = 64100
 DEFAULT_HTTP_PORT = 8080

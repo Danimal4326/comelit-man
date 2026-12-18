@@ -56,10 +56,12 @@
       "init": {
         "title": "Comelit Intercom Options",
         "data": {
-          "enable_notifications": "Enable doorbell notifications"
+          "enable_notifications": "Enable doorbell notifications",
+          "door_audio_gain_db": "Door audio boost"
         },
         "data_description": {
-          "enable_notifications": "Receive doorbell ring and missed call events from the intercom"
+          "enable_notifications": "Receive doorbell ring and missed call events from the intercom",
+          "door_audio_gain_db": "Makes the entrance audio louder on calls (0 = unchanged, 6 dB = twice as loud). Lower it if the door sounds distorted."
         }
       }
     }

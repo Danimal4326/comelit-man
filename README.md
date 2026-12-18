@@ -69,6 +69,7 @@ After setup, you can configure the integration via **Settings â†’ Integrations â
 | Option | Default | Description |
 |--------|---------|-------------|
 | Enable notifications | On | Receive doorbell ring and door events. Disable if you only need video and door control, or to troubleshoot the notification connection. |
+| Door audio boost | 6 dB | Amplifies the entrance's audio on calls (0 = unchanged, 6 dB = twice as loud, up to 20 dB). The 6701W's audio is very quiet; lower it if the door sounds distorted. |
 
 Changing this setting reloads the integration automatically.
 
