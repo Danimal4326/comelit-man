@@ -5,6 +5,8 @@
 ### Features
 
 - **Live idle view** — `idle_mode: live` streams `idle_camera_entity` while the doorbell card is idle (Home Assistant's own `ha-camera-stream`: WebRTC or HLS), instead of a snapshot every `idle_refresh` seconds. It runs only while the card is idle and visible, stops when the app is in the background, on Start call and on a ring, and falls back to snapshots for a camera without stream support. Default stays `snapshot`
+- **Start call now carries the door's audio** — on calls Home Assistant places, the 6701W sends the entrance's PCMA on the RTPC1 channel, not RTPC2 with the video. Outbound calls now read both channels, as answered rings already did; before, the audio was dropped and the call was silent
+- **Door audio +12 dB** — the entrance's PCMA is very quiet (median about −59 dBFS on a 6701W), so it is boosted ×4, with clipping at full scale, before it reaches go2rtc. Applies to answered rings and Start call
 - **"View live" is now "📞 Start call"** — clearer that it calls the intercom. `live_button_text` sets a different label
 
 ## 1.8.0

@@ -20,6 +20,43 @@ _LOGGER = logging.getLogger(__name__)
 
 _MAX_CONSECUTIVE_ERRORS = 5
 
+# Gain applied to the entrance's audio before it reaches the RTSP server.
+# The 6701W's PCMA is very quiet (captured 2026-12-17: median -59 dBFS,
+# peaks -34 dBFS), so +12 dB (x4) brings speech to a normal level.
+_DOOR_AUDIO_GAIN = 4.0
+
+
+def _alaw_decode(byte: int) -> int:
+    """Decode one G.711 A-law byte to a 16-bit linear sample."""
+    byte ^= 0x55
+    exponent = (byte >> 4) & 0x07
+    mantissa = byte & 0x0F
+    if exponent == 0:
+        value = (mantissa << 4) + 8
+    else:
+        value = ((mantissa << 4) + 0x108) << (exponent - 1)
+    return value if byte & 0x80 else -value
+
+
+def _alaw_encode(sample: int) -> int:
+    """Encode one 16-bit linear sample as a G.711 A-law byte."""
+    sign = 0x80 if sample >= 0 else 0x00
+    magnitude = min(abs(sample), 32767) >> 3
+    if magnitude < 32:
+        code = magnitude >> 1
+    else:
+        exponent = magnitude.bit_length() - 5
+        code = (exponent << 4) | ((magnitude >> exponent) & 0x0F)
+    return (code | sign) ^ 0x55
+
+
+def _alaw_gain_table(gain: float) -> bytes:
+    """Return a 256-byte translate table that scales A-law audio by gain."""
+    return bytes(_alaw_encode(max(-32768, min(32767, round(_alaw_decode(b) * gain)))) for b in range(256))
+
+
+_DOOR_AUDIO_GAIN_TABLE = _alaw_gain_table(_DOOR_AUDIO_GAIN)
+
 
 def _build_control_packet(control_req_id: int, udpm_token: int, seq: int) -> bytes:
     """Build a UDP control/keepalive packet for the video stream.
@@ -488,6 +525,8 @@ class RtpReceiver:
                 "PCMU" if payload_type == 0 else "PCMA",
                 len(audio_payload),
             )
+        if payload_type == 8:
+            audio_payload = audio_payload.translate(_DOOR_AUDIO_GAIN_TABLE)
         if self._rtsp_audio_queue is not None:
             try:
                 self._rtsp_audio_queue.put_nowait(audio_payload)

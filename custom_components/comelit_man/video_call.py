@@ -479,13 +479,16 @@ class VideoCallSession:
             receiver.set_media_req_id(media_req_id)
             await receiver.start_media()
 
-            # Step 10b: Start TCP video reader for RTPC2 BEFORE the CTPP
-            # monitor so no firmware variant that streams over TCP loses
-            # initial frames.  Start the CTPP monitor immediately after so
+            # Step 10b: Start the TCP media reader BEFORE the CTPP monitor so
+            # no firmware variant that streams over TCP loses initial frames.
+            # Read RTPC1 as well as RTPC2: the 6701W sends the entrance's
+            # PCMA on RTPC1 on outbound calls too (captured 2026-12-17:
+            # video on RTPC2, 25 audio packets/s on RTPC1), and reading only
+            # RTPC2 dropped it.  Start the CTPP monitor immediately after so
             # any device 0x1840 keepalives arriving during the readiness
             # wait are ACKed instead of lingering in the channel buffer.
             self._call_counter = call_counter
-            self._tcp_task = asyncio.create_task(self._tcp_video_loop(client, rtpc2, receiver))
+            self._tcp_task = asyncio.create_task(self._tcp_inbound_media_router(client, rtpc1, rtpc2, receiver))
             self._ctpp_task = asyncio.create_task(
                 self._ctpp_monitor_loop(
                     client,
