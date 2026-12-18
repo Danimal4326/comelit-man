@@ -1,12 +1,12 @@
 /**
  * Comelit Doorbell Card — answer station for doorbell ring events.
  *
- * Idle:     Still picture with a doorbell badge and a "View live" button.
+ * Idle:     Still picture with a doorbell badge and a "Start call" button.
  *           The picture comes from `idle_camera_entity` when set (e.g. a
  *           security camera covering the door, refreshed every
  *           `idle_refresh` seconds) — the intercom itself has no picture
  *           outside a call, so `camera_entity` alone shows a placeholder.
- * Live:     "View live" calls the intercom: video plus the door's audio
+ * Live:     "Start call" calls the intercom: video plus the door's audio
  *           (🔊 chip mutes it), with "Open Door" and hang-up.  Talking back
  *           is not wired for calls Home Assistant places.
  *           Ends after `live_timeout` seconds, or 10 s after the door opens.
@@ -44,9 +44,10 @@
  *     idle_mode:       snapshot # optional — "live" streams idle_camera_entity
  *                              while idle (HA's own player: WebRTC/HLS),
  *                              falling back to snapshots if it can't stream
- *     live_timeout:    120  # optional, seconds a "View live" call lasts
- *     show_live_button: true # optional — false hides "View live"
- *     live_sound:      true # optional — false starts View live muted
+ *     live_timeout:    120  # optional, seconds a "Start call" call lasts
+ *     show_live_button: true # optional — false hides "Start call"
+ *     live_button_text: "📞 Start call" # optional — the button's label
+ *     live_sound:      true # optional — false starts the call muted
  */
 class ComelitDoorbellCard extends HTMLElement {
   constructor() {
@@ -851,7 +852,7 @@ class ComelitDoorbellCard extends HTMLElement {
           font-size: 13px; font-weight: 500; cursor: pointer;
         }
 
-        /* Idle "View live" button */
+        /* Idle "Start call" button */
         .live-btn {
           position: absolute; right: 10px; bottom: 8px;
           padding: 8px 16px;
@@ -897,7 +898,7 @@ class ComelitDoorbellCard extends HTMLElement {
             </svg>
             Doorbell
           </div>
-          <button class="live-btn" id="live-btn">▶ View live</button>
+          <button class="live-btn" id="live-btn"></button>
         </div>
 
         <!-- Active: WebRTC stream with ringing or answered overlay -->
@@ -932,7 +933,7 @@ class ComelitDoorbellCard extends HTMLElement {
             </div>
           </div>
 
-          <!-- Live overlay (View live) -->
+          <!-- Live overlay (Start call) -->
           <div id="live-overlay" style="display:none">
             <div class="live-badge">LIVE</div>
             <div class="live-bar">
@@ -967,6 +968,7 @@ class ComelitDoorbellCard extends HTMLElement {
       .getElementById("live-hangup-btn")
       .addEventListener("click", () => this._dismiss());
     const liveBtn = this.shadowRoot.getElementById("live-btn");
+    liveBtn.textContent = this._config?.live_button_text || "📞 Start call";
     if (this._config?.show_live_button === false || !this._config?.camera_entity) {
       liveBtn.style.display = "none";
     } else {

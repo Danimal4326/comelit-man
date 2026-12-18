@@ -4,7 +4,8 @@
 
 ### Features
 
-- **Live idle view** — `idle_mode: live` streams `idle_camera_entity` while the doorbell card is idle (Home Assistant's own `ha-camera-stream`: WebRTC or HLS), instead of a snapshot every `idle_refresh` seconds. It runs only while the card is idle and visible, stops when the app is in the background, on View live and on a ring, and falls back to snapshots for a camera without stream support. Default stays `snapshot`
+- **Live idle view** — `idle_mode: live` streams `idle_camera_entity` while the doorbell card is idle (Home Assistant's own `ha-camera-stream`: WebRTC or HLS), instead of a snapshot every `idle_refresh` seconds. It runs only while the card is idle and visible, stops when the app is in the background, on Start call and on a ring, and falls back to snapshots for a camera without stream support. Default stays `snapshot`
+- **"View live" is now "📞 Start call"** — clearer that it calls the intercom. `live_button_text` sets a different label
 
 ## 1.8.0
 
