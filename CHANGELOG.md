@@ -1,12 +1,22 @@
 # Changelog
 
-## 1.8.1-beta.1
+## 1.9.1-beta.1
 
 ### Bug fixes
 
 - **Generic actuators ("Attuatore generico") are sent their own module and output** — the actuator frame's body is `OPEN_ACTUATOR` (0x0020), module, output, but every implementation (this one included) sent a fixed `FF 01` copied from a capture of the panel's built-in actuator (module 255, output 1). An external actuator module, e.g. at bus address 1, was never addressed, so the panel reported `door_opened` and nothing moved (#5). The `module-index` / `output-index` from the panel's `actuator-address-book` are now used; the built-in actuator (module 255) still gets exactly the captured bytes
-- **Actuators during a call get their own command** — they used to get the entrance's in-call open, which the panel accepts and an actuator ignores (#5; the same on a 6741W in homebridge-comelit-doorbell#59). During a call the actuator command goes over a connection of its own, leaving the call's channel alone, and no longer answers a ringing call first
+- **Actuators during a call get their own command** — they used to get the entrance's in-call open, which the panel accepts and an actuator ignores (#5; the same on a 6741W in homebridge-comelit-doorbell#59). During a call the actuator's command is sent inside the call, on the call's own channel, and a ringing call is not answered first. (1.8.1-beta.1 used a second connection instead; on a 6741W that closed Home Assistant's main connection, dropped the call, and the entrance lock then stopped working until the ring ended)
 - **Diagnostics list each door's addressing** (address, output, module, actuator or not), and the parsed doors are logged at debug
+- **Door log line no longer claims success it can't know** — when the panel answers none of the door frames, the log says the open was sent without confirmation instead of "opened successfully"
+
+## 1.9.0
+
+### Features
+
+- **Live idle view** — `idle_mode: live` streams `idle_camera_entity` while the doorbell card is idle (Home Assistant's own `ha-camera-stream`: WebRTC or HLS), instead of a snapshot every `idle_refresh` seconds. It runs only while the card is idle and visible, stops when the app is in the background, on Start call and on a ring, and falls back to snapshots for a camera without stream support. Default stays `snapshot`
+- **Start call now carries the door's audio** — on calls Home Assistant places, the 6701W sends the entrance's PCMA on the RTPC1 channel, not RTPC2 with the video. Outbound calls now read both channels, as answered rings already did; before, the audio was dropped and the call was silent
+- **Door audio boost option** — the entrance's PCMA is very quiet (median about −59 dBFS on a 6701W), so it is now amplified before it reaches go2rtc: **Settings → Devices & services → Comelit → Configure → Door audio boost**, 0–20 dB, default 6 dB (twice as loud). Loud sounds are clipped at full scale. Applies to answered rings and Start call
+- **"View live" is now "📞 Start call"** — clearer that it calls the intercom. `live_button_text` sets a different label
 
 ## 1.8.0
 

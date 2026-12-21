@@ -69,6 +69,7 @@ After setup, you can configure the integration via **Settings → Integrations �
 | Option | Default | Description |
 |--------|---------|-------------|
 | Enable notifications | On | Receive doorbell ring and door events. Disable if you only need video and door control, or to troubleshoot the notification connection. |
+| Door audio boost | 6 dB | Amplifies the entrance's audio on calls (0 = unchanged, 6 dB = twice as loud, up to 20 dB). The 6701W's audio is very quiet; lower it if the door sounds distorted. |
 
 Changing this setting reloads the integration automatically.
 
@@ -141,15 +142,18 @@ door_entity: button.comelit_intercom_entrance_lock  # optional — a button or l
 dismiss_after: 30  # optional, default 30s
 idle_camera_entity: camera.front_door  # optional — picture shown while idle
 idle_refresh: 5  # optional, seconds between idle pictures (default 5)
-live_timeout: 120  # optional, seconds a "View live" call lasts (default 120)
-live_sound: true  # optional — false starts View live muted
-show_live_button: true  # optional — false hides "View live"
+idle_mode: snapshot  # optional — "live" streams idle_camera_entity while idle
+live_timeout: 120  # optional, seconds a "Start call" call lasts (default 120)
+live_sound: true  # optional — false starts the call muted
+show_live_button: true  # optional — false hides "Start call"
+live_button_text: "📞 Start call"  # optional — the button's label
 ```
 
-States: **Idle** (picture + doorbell badge + **View live**) → **Ringing** (live video muted + Answer / Open Door / Dismiss) → **Answered** (video + entrance audio, mic chip, Open Door, Hang up).
+States: **Idle** (picture + doorbell badge + **Start call**) → **Ringing** (live video muted + Answer / Open Door / Dismiss) → **Answered** (video + entrance audio, mic chip, Open Door, Hang up).
 
 - **Idle picture:** the intercom has no picture outside a call, so on its own the idle card shows a grey placeholder. Set `idle_camera_entity` to a camera that covers the door (e.g. a security camera) to show its snapshot instead, refreshed every `idle_refresh` seconds while the card is visible.
-- **View live:** calls the intercom from the idle card: live video with the entrance audio (tap the 🔊 chip to mute), **Open Door** and **Hang up**. Talking back is only available on answered rings. The call ends after `live_timeout` seconds, or 10 s after the door opens.
+- **Live idle view:** with `idle_mode: live` the idle card streams `idle_camera_entity` instead of refreshing snapshots, using Home Assistant's own camera player (WebRTC through HA's go2rtc, or HLS), muted. The stream runs only while the card is idle and on screen: it stops when the app goes to the background, when you tap Start call, and when someone rings, so the intercom's own video gets the bandwidth. A camera that cannot stream stays on snapshots. A low-resolution channel is a good choice here.
+- **Start call:** calls the intercom from the idle card: live video with the entrance audio (tap the 🔊 chip to mute), **Open Door** and **Hang up**. Talking back is only available on answered rings. The call ends after `live_timeout` seconds, or 10 s after the door opens.
 
 **Two-way audio / microphone:** browsers only allow microphone capture on a secure (HTTPS) origin — this is a Chromium rule with no workaround, and it applies inside the companion app too. In practice:
 

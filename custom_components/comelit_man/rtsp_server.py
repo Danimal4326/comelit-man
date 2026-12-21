@@ -42,6 +42,9 @@ import socket
 import struct
 import time
 
+from .audio_gain import alaw_gain_table_db
+from .const import DEFAULT_DOOR_AUDIO_GAIN
+
 _LOGGER = logging.getLogger(__name__)
 
 _MAX_RTP_PAYLOAD = 1400  # bytes — safe MTU headroom
@@ -145,6 +148,8 @@ class LocalRtspServer:
         # device's own 90 kHz PTS flows end-to-end instead of being fabricated.
         self.nal_queue: asyncio.Queue[tuple[int, bytes]] = asyncio.Queue(maxsize=300)
         self.audio_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=500)
+        # A-law translate table applied to entrance audio (None = unchanged).
+        self._audio_gain_table: bytes | None = alaw_gain_table_db(DEFAULT_DOOR_AUDIO_GAIN)
         # RTP pass-through queue: raw video RTP packets forwarded with
         # header rewrite only (no NAL reassembly / FU-A re-fragmentation).
         self.rtp_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=500)
@@ -313,6 +318,17 @@ class LocalRtspServer:
     def client_count(self) -> int:
         """Number of RTSP clients currently receiving media."""
         return len(self._active_clients)
+
+    def set_audio_gain_db(self, gain_db: float) -> None:
+        """Set the gain applied to the entrance's audio (0 = unchanged)."""
+        self._audio_gain_table = alaw_gain_table_db(gain_db)
+        _LOGGER.debug("Door audio gain set to %s dB", gain_db)
+
+    def _apply_audio_gain(self, payload: bytes) -> bytes:
+        """Scale one PCMA payload by the configured gain."""
+        if self._audio_gain_table is None:
+            return payload
+        return payload.translate(self._audio_gain_table)
 
     def mark_ready(self) -> None:
         """Signal that a video session is flowing — unblocks pending PLAYs."""
@@ -1022,6 +1038,7 @@ class LocalRtspServer:
             while self._running:
                 try:
                     payload = await asyncio.wait_for(self.audio_queue.get(), timeout=0.020)
+                    payload = self._apply_audio_gain(payload)
                 except TimeoutError:
                     if not self._ready_event.is_set() and self._active_clients:
                         payload = _silence
