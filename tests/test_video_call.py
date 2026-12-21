@@ -715,6 +715,69 @@ class TestAsyncOpenDoorOnCtpp:
             await session.async_open_door_on_ctpp("SB0000061", "SB100001", 0)
 
 
+class TestAsyncOpenActuatorOnCtpp:
+    """async_open_actuator_on_ctpp — an actuator fired inside the call (issue #5)."""
+
+    def _make_session(self) -> VideoCallSession:
+        session = VideoCallSession.__new__(VideoCallSession)
+        session._active = True
+        session._call_counter = 0x10000000
+        session._ctpp_lock = asyncio.Lock()
+        mock_client = MagicMock()
+        mock_client.send_binary = AsyncMock()
+        mock_client.read_response = AsyncMock()
+        mock_client.get_channel = MagicMock(return_value=MagicMock())
+        session._client = mock_client
+        return session
+
+    @pytest.mark.asyncio
+    async def test_sends_actuator_frames_on_call_channel(self):
+        """OPEN_ACTUATOR, open, confirm on the call's channel; nothing read back."""
+        from custom_components.comelit_man.protocol import encode_actuator_init, encode_actuator_open
+
+        session = self._make_session()
+        ctpp = session._client.get_channel.return_value
+
+        with patch("custom_components.comelit_man.video_call.asyncio.sleep", new_callable=AsyncMock):
+            await session.async_open_actuator_on_ctpp("SB100001", 1, "SBIO0255", 255)
+
+        sent = [c.args for c in session._client.send_binary.await_args_list]
+        assert sent == [
+            (ctpp, encode_actuator_init("SB100001", 1, "SBIO0255", 255)),
+            (ctpp, encode_actuator_open("SB100001", 1, "SBIO0255", confirm=False)),
+            (ctpp, encode_actuator_open("SB100001", 1, "SBIO0255", confirm=True)),
+        ]
+        session._client.read_response.assert_not_awaited()
+        # The call's counter is not the actuator's business.
+        assert session._call_counter == 0x10000000
+
+    @pytest.mark.asyncio
+    async def test_module_index_reaches_the_frame(self):
+        """An external module's index is carried in OPEN_ACTUATOR."""
+        from custom_components.comelit_man.protocol import encode_actuator_init
+
+        session = self._make_session()
+        with patch("custom_components.comelit_man.video_call.asyncio.sleep", new_callable=AsyncMock):
+            await session.async_open_actuator_on_ctpp("SB000001", 2, "SB000001", 1)
+
+        first = session._client.send_binary.await_args_list[0].args[1]
+        assert first == encode_actuator_init("SB000001", 2, "SB000001", 1)
+
+    @pytest.mark.asyncio
+    async def test_raises_when_ctpp_none(self):
+        session = self._make_session()
+        session._client.get_channel = MagicMock(return_value=None)
+        with pytest.raises(RuntimeError, match="No active video CTPP channel"):
+            await session.async_open_actuator_on_ctpp("SB100001", 1, "SBIO0255", 255)
+
+    @pytest.mark.asyncio
+    async def test_raises_when_not_active(self):
+        session = self._make_session()
+        session._active = False
+        with pytest.raises(RuntimeError, match="No active video CTPP channel"):
+            await session.async_open_actuator_on_ctpp("SB100001", 1, "SBIO0255", 255)
+
+
 # ---------------------------------------------------------------------------
 # Group B — _auto_timeout_loop
 # ---------------------------------------------------------------------------

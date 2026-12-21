@@ -1959,12 +1959,18 @@ class TestAsyncOpenActuator:
         )
 
     @pytest.mark.asyncio
-    async def test_actuator_during_call_uses_separate_connection(self):
-        """During a call the actuator skips the in-call open and uses its own connection."""
+    async def test_actuator_during_call_is_sent_inside_the_call(self):
+        """During a call the actuator gets its own frames on the call's channel.
+
+        Not the entrance's in-call open, not a second connection (a 6741W
+        dropped the main connection, and the call, when one was opened), and a
+        ringing call is not answered first.
+        """
         coord = _make_coordinator(with_client=True)
         session = MagicMock()
         session.active = True
         session.async_open_door_on_ctpp = AsyncMock()
+        session.async_open_actuator_on_ctpp = AsyncMock()
         coord._video_session = session
         coord._pending_inbound_ring = object()
         coord.async_answer_inbound = AsyncMock()
@@ -1976,11 +1982,12 @@ class TestAsyncOpenActuator:
         ) as mock_open_door:
             await coord.async_open_door(door)
 
+        session.async_open_actuator_on_ctpp.assert_awaited_once_with(
+            coord._config.apt_address, door.output_index, door.apt_address, door.module_index
+        )
         session.async_open_door_on_ctpp.assert_not_awaited()
         coord.async_answer_inbound.assert_not_awaited()
-        mock_open_door.assert_awaited_once_with(
-            coord.host, coord.port, coord.token, coord._client, coord._config, door, separate_connection=True
-        )
+        mock_open_door.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_actuator_outside_call_reuses_channel(self):
@@ -1994,9 +2001,7 @@ class TestAsyncOpenActuator:
         ) as mock_open_door:
             await coord.async_open_door(door)
 
-        mock_open_door.assert_awaited_once_with(
-            coord.host, coord.port, coord.token, coord._client, coord._config, door, separate_connection=False
-        )
+        mock_open_door.assert_awaited_once_with(coord.host, coord.port, coord.token, coord._client, coord._config, door)
 
     @pytest.mark.asyncio
     async def test_actuator_auth_error_triggers_reauth(self):

@@ -19,6 +19,8 @@ from .ctpp import ctpp_init_sequence
 from .exceptions import VideoCallError
 from .models import DeviceConfig
 from .protocol import (
+    encode_actuator_init,
+    encode_actuator_open,
     encode_answer_peer,
     encode_call_ack,
     encode_call_init,
@@ -33,6 +35,9 @@ from .rtp_receiver import RtpReceiver
 from .rtsp_server import LocalRtspServer
 
 _LOGGER = logging.getLogger(__name__)
+
+# Pause between OPEN_ACTUATOR and the actuator's open + confirm frames (s).
+_ACTUATOR_INIT_PAUSE = 0.3
 
 VIDEO_RESPONSE_TIMEOUT = 5.0  # device can be slow to respond to CTPP signaling
 VIDEO_SESSION_TIMEOUT = 120.0
@@ -1336,6 +1341,42 @@ class VideoCallSession:
             "Door open sent on video CTPP (relay=%d, counter=0x%08X)",
             relay_index,
             self._call_counter,
+        )
+
+    async def async_open_actuator_on_ctpp(
+        self,
+        apt_addr: str,
+        output_index: int,
+        actuator_addr: str,
+        module_index: int,
+    ) -> None:
+        """Fire a generic actuator inside the call, on the call's CTPP channel.
+
+        The actuator's own frames (OPEN_ACTUATOR, then open + confirm), not the
+        entrance's 0x000D in-call open, which an actuator ignores (issue #5).
+        Nothing is read back: an actuator sends no confirmation, and reading
+        here would take frames the call's own reader needs.  The short pause
+        stands in for the two replies the panel sends to OPEN_ACTUATOR.
+        """
+        ctpp = self._client.get_channel("CTPP")
+        if ctpp is None or not self._active:
+            raise RuntimeError("No active video CTPP channel")
+        async with self._ctpp_lock:
+            await self._client.send_binary(
+                ctpp, encode_actuator_init(apt_addr, output_index, actuator_addr, module_index)
+            )
+            await asyncio.sleep(_ACTUATOR_INIT_PAUSE)
+            await self._client.send_binary(
+                ctpp, encode_actuator_open(apt_addr, output_index, actuator_addr, confirm=False)
+            )
+            await self._client.send_binary(
+                ctpp, encode_actuator_open(apt_addr, output_index, actuator_addr, confirm=True)
+            )
+        _LOGGER.info(
+            "Actuator open sent on video CTPP (%s, output=%d, module=%d; an actuator gives no confirmation)",
+            actuator_addr,
+            output_index,
+            module_index,
         )
 
     async def _auto_timeout_loop(self) -> None:

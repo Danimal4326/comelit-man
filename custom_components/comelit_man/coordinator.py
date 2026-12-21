@@ -411,35 +411,24 @@ class ComelitLocalCoordinator(DataUpdateCoordinator[DeviceConfig]):
         """
         if not self._config or not self._client:
             raise RuntimeError("Not connected")
-        if door.is_actuator is True:
-            # An actuator always gets its own command.  The in-call open below
-            # is the entrance's command: the panel accepts it (door_opened is
-            # reported) but an actuator ignores it — issue #5, and the same
-            # on a 6741W in homebridge-comelit-doorbell#59.  During a call it
-            # goes over a connection of its own so the call's CTPP channel is
-            # left alone.
-            in_call = bool(self._video_session and self._video_session.active)
-            try:
-                await open_door(
-                    self.host,
-                    self.port,
-                    self.token,
-                    self._client,
-                    self._config,
-                    door,
-                    separate_connection=in_call,
-                )
-            except DoorOpenError as err:
-                if isinstance(err.__cause__, AuthenticationError):
-                    self.config_entry.async_start_reauth(self.hass)
-                raise
-            return
         # A ring's passive video may still be starting: wait for it, since the
         # panel ignores a plain open while it rings.
         if self._video_session is None and self._ring_recent() and self._video_start_lock.locked():
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(DOOR_RING_VIDEO_WAIT):
                     await self._video_ready_event.wait()
+        if door.is_actuator is True and self._video_session and self._video_session.active:
+            # An actuator always gets its own command.  The in-call open below
+            # is the entrance's command: the panel accepts it (door_opened is
+            # reported) but an actuator ignores it — issue #5, and the same on
+            # a 6741W in homebridge-comelit-doorbell#59.  It is sent inside the
+            # call, on the call's channel: a second connection with the same
+            # token made a 6741W drop the main one, and the call with it.  A
+            # ringing call is not answered first (not needed on a 6741W).
+            await self._video_session.async_open_actuator_on_ctpp(
+                self._config.apt_address, door.output_index, door.apt_address, door.module_index
+            )
+            return
         if self._video_session and self._video_session.active:
             answered_for_door = False
             if self._pending_inbound_ring is not None and not self._inbound_answered:
