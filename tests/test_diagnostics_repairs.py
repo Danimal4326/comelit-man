@@ -31,6 +31,16 @@ def _make_entry(*, connected: bool = True, has_config: bool = True, session_acti
         coordinator.device_config.apt_address = "SB000006"
         coordinator.device_config.apt_subaddress = 1
         coordinator.device_config.caller_address = "SB100001"
+        coordinator.device_config.raw = {
+            "vip": {
+                "user-parameters": {
+                    "entrance-address-book": [
+                        {"id": 0, "name": "Inner", "apt-address": "SB100001", "password": "hunter2"},
+                        {"id": 1, "name": "Outer", "apt-address": "SB100002"},
+                    ]
+                }
+            }
+        }
         coordinator.device_config.doors = [MagicMock(), MagicMock()]
         coordinator.device_config.cameras = [MagicMock()]
     else:
@@ -62,6 +72,22 @@ class TestDiagnostics:
         assert result["device_config"]["apt_address"] == "SB000006"
         assert result["device_config"]["door_count"] == 2
         assert result["device_config"]["camera_count"] == 1
+
+    @pytest.mark.asyncio
+    async def test_lists_every_entrance_panel(self):
+        result = await async_get_config_entry_diagnostics(MagicMock(), _make_entry())
+        assert result["device_config"]["entrance_panels"] == [
+            {"id": 0, "name": "Inner", "apt-address": "SB100001"},
+            {"id": 1, "name": "Outer", "apt-address": "SB100002"},
+        ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("raw", [None, {}, {"vip": {"user-parameters": {"entrance-address-book": None}}}])
+    async def test_entrance_panels_empty_without_book(self, raw):
+        entry = _make_entry()
+        entry.runtime_data.device_config.raw = raw
+        result = await async_get_config_entry_diagnostics(MagicMock(), entry)
+        assert result["device_config"]["entrance_panels"] == []
 
     @pytest.mark.asyncio
     async def test_device_config_none_when_not_loaded(self):

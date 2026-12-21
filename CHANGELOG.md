@@ -1,12 +1,13 @@
 # Changelog
 
-## 1.9.1-beta.1
+## 1.9.1-beta.2
 
 ### Bug fixes
 
 - **Generic actuators ("Attuatore generico") are sent their own module and output** — the actuator frame's body is `OPEN_ACTUATOR` (0x0020), module, output, but every implementation (this one included) sent a fixed `FF 01` copied from a capture of the panel's built-in actuator (module 255, output 1). An external actuator module, e.g. at bus address 1, was never addressed, so the panel reported `door_opened` and nothing moved (#5). The `module-index` / `output-index` from the panel's `actuator-address-book` are now used; the built-in actuator (module 255) still gets exactly the captured bytes
 - **Actuators during a call get their own command** — they used to get the entrance's in-call open, which the panel accepts and an actuator ignores (#5; the same on a 6741W in homebridge-comelit-doorbell#59). During a call the actuator's command is sent inside the call, on the call's own channel, and a ringing call is not answered first. (1.8.1-beta.1 used a second connection instead; on a 6741W that closed Home Assistant's main connection, dropped the call, and the entrance lock then stopped working until the ring ended)
 - **Diagnostics list each door's addressing** (address, output, module, actuator or not), and the parsed doors are logged at debug
+- **Diagnostics list every entrance panel** (id, name, address), not only the first one the integration calls
 - **Door log line no longer claims success it can't know** — when the panel answers none of the door frames, the log says the open was sent without confirmation instead of "opened successfully"
 
 ## 1.9.0

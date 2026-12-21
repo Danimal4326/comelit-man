@@ -10,6 +10,16 @@ from homeassistant.core import HomeAssistant
 from .coordinator import ComelitLocalConfigEntry
 
 REDACT_KEYS = {"token", "password"}
+ENTRANCE_KEYS = ("id", "name", "apt-address", "apt-subaddress")
+
+
+def _entrance_panels(raw: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """List every entrance panel; the integration itself only calls the first."""
+    user_params = ((raw or {}).get("vip") or {}).get("user-parameters") or {}
+    return [
+        {key: panel[key] for key in ENTRANCE_KEYS if key in panel}
+        for panel in user_params.get("entrance-address-book") or []
+    ]
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ComelitLocalConfigEntry) -> dict[str, Any]:
@@ -22,6 +32,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Comelit
                 "apt_address": coordinator.device_config.apt_address,
                 "apt_subaddress": coordinator.device_config.apt_subaddress,
                 "caller_address": coordinator.device_config.caller_address,
+                "entrance_panels": _entrance_panels(coordinator.device_config.raw),
                 "door_count": len(coordinator.device_config.doors),
                 "doors": [
                     {
