@@ -751,6 +751,82 @@ class TestAsyncOpenActuatorOnCtpp:
         # The call's counter is not the actuator's business.
         assert session._call_counter == 0x10000000
 
+    # The panel's RELEASE for the actuator command: our 45BE connection, top bit
+    # flipped. Same layout as the door_init replies captured on a 6701W
+    # (6018 f0ab 9f2a 0003 000e 08 00 ... for a command sent on 70AB).
+    @staticmethod
+    def _release(conn: str, cause: int) -> bytes:
+        return bytes.fromhex(f"6018{conn}5d900003000e{cause:02x}00ffffffff")
+
+    async def _run_monitor(self, session, frames):
+        queue = list(frames)
+
+        async def read(_channel):
+            if queue:
+                return queue.pop(0)
+            session._active = False
+            raise TimeoutError
+
+        session._client.read_response = read
+        session._inline_reestablish = AsyncMock(return_value=0)
+        session._on_release = MagicMock()
+        session._client.send_binary.reset_mock()
+        await session._ctpp_monitor_loop(session._client, MagicMock(), "SB1000011", "SB100001", 0, 1, 2)
+
+    async def _press(self, session):
+        with patch("custom_components.comelit_man.video_call.asyncio.sleep", new_callable=AsyncMock):
+            await session.async_open_actuator_on_ctpp("SB100001", 1, "SBIO0255", 255)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("inbound", [True, False])
+    @pytest.mark.parametrize("cause", [0, 8])
+    async def test_actuator_reply_does_not_end_the_call(self, inbound, cause):
+        """The reply (sent twice, as captured) neither ends nor renews the call."""
+        session = self._make_session()
+        session._inbound = inbound
+        session._peer_ack = 0x11
+        await self._press(session)
+        await self._run_monitor(session, [self._release("c5be", cause)] * 2)
+
+        session._on_release.assert_not_called()
+        session._inline_reestablish.assert_not_awaited()
+        session._client.send_binary.assert_not_awaited()
+        assert session._peer_ack == 0x11
+
+    @pytest.mark.asyncio
+    async def test_real_release_after_actuator_still_ends_the_call(self):
+        session = self._make_session()
+        session._inbound = True
+        await self._press(session)
+        await self._run_monitor(session, [self._release("c5be", 0), self._release("35e0", 0)])
+
+        session._on_release.assert_called_once_with(0)
+
+    @pytest.mark.asyncio
+    async def test_no_connection_is_ignored_before_an_actuator_press(self):
+        session = self._make_session()
+        session._inbound = True
+        await self._run_monitor(session, [self._release("c5be", 0)])
+
+        session._on_release.assert_called_once_with(0)
+
+    @pytest.mark.asyncio
+    async def test_lock_opens_in_the_same_call_after_the_actuator(self):
+        """The issue #5 sequence: actuator, its reply, then the entrance lock."""
+        session = self._make_session()
+        session._inbound = True
+        session._peer_ack = 0x11
+        session._config = MagicMock(apt_address="SB100001")
+        await self._press(session)
+        await self._run_monitor(session, [self._release("c5be", 0)])
+        session._active = True  # the fake reader ends the loop this way
+        await session.async_open_door_on_ctpp("SB1000011", "SB100001", 1)
+
+        session._on_release.assert_not_called()
+        frame = session._client.send_binary.await_args.args[1]
+        assert frame[:2] == b"\x40\x18"
+        assert frame[5] == 0x11  # still acknowledges the call's own sequence
+
     @pytest.mark.asyncio
     async def test_module_index_reaches_the_frame(self):
         """An external module's index is carried in OPEN_ACTUATOR."""

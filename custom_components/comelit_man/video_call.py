@@ -89,6 +89,9 @@ class VideoCallSession:
     # seq + 1), tracked from its frames; None until one is seen.
     _peer_ack: int | None = None
     _on_release: Callable[[int], None] | None = None
+    # Connection id the panel's replies to our in-call actuator command carry;
+    # None until one is sent.
+    _actuator_reply_conn: bytes | None = None
 
     # Channel names opened by start() — cleaned up on stop without
     # disconnecting the shared client.
@@ -679,6 +682,8 @@ class VideoCallSession:
                     continue
                 if len(resp) < 2:
                     continue
+                if self._is_actuator_reply(resp):
+                    continue
                 self._note_peer_frame(resp)
                 msg_type = struct.unpack_from("<H", resp, 0)[0]
                 action = struct.unpack_from(">H", resp, 6)[0] if len(resp) >= 8 else 0
@@ -689,8 +694,9 @@ class VideoCallSession:
                     if action == 0x0003:
                         # CALL_END (sub=0x0000 = timer, sub=0x000E = door-open triggered)
                         _LOGGER.debug(
-                            "CTPP monitor: CALL_END received (sub=0x%04X) — re-establishing",
+                            "CTPP monitor: CALL_END received (sub=0x%04X, connection %s) — re-establishing",
                             sub,
+                            resp[2:4].hex(),
                         )
                         call_end_ts = struct.unpack_from("<I", resp, 2)[0] if len(resp) >= 6 else 0
                         try:
@@ -1168,9 +1174,32 @@ class VideoCallSession:
         cause = resp[10]
         ack_ts = _transform_device_ts(struct.unpack_from("<I", resp, 2)[0])
         await client.send_binary(ctpp, encode_call_response_ack(our_addr, entrance_addr, ack_ts))
-        _LOGGER.info("Inbound call released by the device (cause %d)", cause)
+        _LOGGER.info("Inbound call released by the device (cause %d, connection %s)", cause, resp[2:4].hex())
         if self._on_release:
             self._on_release(cause)
+        return True
+
+    def _is_actuator_reply(self, data: bytes) -> bool:
+        """Consume the panel's reply to our in-call actuator command; True if it was one.
+
+        The actuator command runs on its own connection inside the CTPP channel
+        and the panel ends that connection with a RELEASE, which looks exactly
+        like the RELEASE of the call: only the connection id differs.  Taken
+        for the call's, it stopped a call that was still up, and the entrance
+        lock then went the outside-call way, which the panel ignores (issue #5).
+        Nothing is sent back: the open + confirm frames already closed our side.
+        """
+        if self._actuator_reply_conn is None or len(data) < 4 or data[1] != 0x18:
+            return False
+        if data[2:4] != self._actuator_reply_conn:
+            return False
+        _LOGGER.debug("Actuator reply on connection %s: %s", data[2:4].hex(), data.hex())
+        if len(data) >= 11 and struct.unpack_from(">HH", data, 6) == (0x0003, 0x000E):
+            cause = data[10]
+            if cause:
+                _LOGGER.warning("The panel refused the actuator command (cause %d)", cause)
+            else:
+                _LOGGER.info("The panel accepted the actuator command; the call goes on")
         return True
 
     def _note_peer_frame(self, data: bytes) -> None:
@@ -1361,10 +1390,11 @@ class VideoCallSession:
         ctpp = self._client.get_channel("CTPP")
         if ctpp is None or not self._active:
             raise RuntimeError("No active video CTPP channel")
+        init = encode_actuator_init(apt_addr, output_index, actuator_addr, module_index)
         async with self._ctpp_lock:
-            await self._client.send_binary(
-                ctpp, encode_actuator_init(apt_addr, output_index, actuator_addr, module_index)
-            )
+            # The panel answers on the same id with the top bit flipped.
+            self._actuator_reply_conn = bytes([init[2] ^ 0x80, init[3]])
+            await self._client.send_binary(ctpp, init)
             await asyncio.sleep(_ACTUATOR_INIT_PAUSE)
             await self._client.send_binary(
                 ctpp, encode_actuator_open(apt_addr, output_index, actuator_addr, confirm=False)
