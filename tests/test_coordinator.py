@@ -1941,3 +1941,85 @@ class TestCoordinatorRemainingPaths:
 
         with pytest.raises(UpdateFailed, match="without a device configuration"):
             await coord._async_update_data()
+
+
+class TestAsyncOpenActuator:
+    """Actuators always get their own command (issue #5)."""
+
+    @staticmethod
+    def _actuator() -> Door:
+        return Door(
+            id=1,
+            index=1,
+            name="Attuatore generico",
+            apt_address="SB000001",
+            output_index=1,
+            is_actuator=True,
+            module_index=1,
+        )
+
+    @pytest.mark.asyncio
+    async def test_actuator_during_call_is_sent_inside_the_call(self):
+        """During a call the actuator gets its own frames on the call's channel.
+
+        Not the entrance's in-call open, not a second connection (a 6741W
+        dropped the main connection, and the call, when one was opened), and a
+        ringing call is not answered first.
+        """
+        coord = _make_coordinator(with_client=True)
+        session = MagicMock()
+        session.active = True
+        session.async_open_door_on_ctpp = AsyncMock()
+        session.async_open_actuator_on_ctpp = AsyncMock()
+        coord._video_session = session
+        coord._pending_inbound_ring = object()
+        coord.async_answer_inbound = AsyncMock()
+        door = self._actuator()
+
+        with patch(
+            "custom_components.comelit_man.coordinator.open_door",
+            new_callable=AsyncMock,
+        ) as mock_open_door:
+            await coord.async_open_door(door)
+
+        session.async_open_actuator_on_ctpp.assert_awaited_once_with(
+            coord._config.apt_address, door.output_index, door.apt_address, door.module_index
+        )
+        session.async_open_door_on_ctpp.assert_not_awaited()
+        coord.async_answer_inbound.assert_not_awaited()
+        mock_open_door.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_actuator_outside_call_reuses_channel(self):
+        """Outside a call the actuator keeps the existing (shared-channel) path."""
+        coord = _make_coordinator(with_client=True)
+        door = self._actuator()
+
+        with patch(
+            "custom_components.comelit_man.coordinator.open_door",
+            new_callable=AsyncMock,
+        ) as mock_open_door:
+            await coord.async_open_door(door)
+
+        mock_open_door.assert_awaited_once_with(coord.host, coord.port, coord.token, coord._client, coord._config, door)
+
+    @pytest.mark.asyncio
+    async def test_actuator_auth_error_triggers_reauth(self):
+        """An authentication failure on the actuator path starts reauth."""
+        from custom_components.comelit_man.exceptions import AuthenticationError, DoorOpenError
+
+        coord = _make_coordinator(with_client=True)
+        err = DoorOpenError("boom")
+        err.__cause__ = AuthenticationError("bad token")
+
+        with (
+            patch(
+                "custom_components.comelit_man.coordinator.open_door",
+                new_callable=AsyncMock,
+                side_effect=err,
+            ),
+            pytest.raises(DoorOpenError),
+        ):
+            await coord.async_open_door(self._actuator())
+
+        coord.config_entry.async_start_reauth.assert_called_once()

@@ -54,11 +54,12 @@ async def open_door(
             await client.connect()
             await authenticate(client, token)
             ctpp = await open_ctpp_channel(client, config)
-        await _open_door_on_channel(client, ctpp, config, door)
-        extra_message = "(regular path)"
-        if opened_channel is False:
-            extra_message = "(fast path)"
-        _LOGGER.info("Door '%s' opened successfully " + extra_message, door.name)
+        answered = await _open_door_on_channel(client, ctpp, config, door)
+        path = "fast path" if opened_channel is False else "regular path"
+        if answered:
+            _LOGGER.info("Door '%s' opened successfully (%s)", door.name, path)
+        else:
+            _LOGGER.info("Door '%s' open sent, the panel did not reply (%s)", door.name, path)
     except Exception as e:
         raise DoorOpenError(
             translation_domain=DOMAIN,
@@ -101,7 +102,7 @@ async def open_ctpp_channel(
         raise DoorOpenError(f"Failed to open door: {e}") from e
 
 
-async def _open_door_on_channel(client: IconaBridgeClient, channel: Channel, config: DeviceConfig, door: Door) -> None:
+async def _open_door_on_channel(client: IconaBridgeClient, channel: Channel, config: DeviceConfig, door: Door) -> bool:
     """Regular-door open sequence on an already-initialized CTPP channel.
 
     OPEN + CONFIRM  →  door_init + drain 2 resps  →  OPEN + CONFIRM.
@@ -113,17 +114,19 @@ async def _open_door_on_channel(client: IconaBridgeClient, channel: Channel, con
     apt_addr = config.apt_address
     our_addr = f"{config.apt_address}{config.apt_subaddress}"
     # Phase B: Open door + confirm
-    init_open = encode_actuator_init(apt_addr, door.output_index, door.apt_address)
+    init_open = encode_actuator_init(apt_addr, door.output_index, door.apt_address, door.module_index)
     if door.is_actuator is False:
         await _send_open_and_confirm(client, channel, our_addr, door)
         init_open = encode_door_init(our_addr, door.output_index, door.apt_address)
     # Phase C: Door-specific init
     await client.send_binary(channel, init_open)
+    answered = False
     for i in range(2):
         try:
             async with asyncio.timeout(DOOR_TIMEOUT):
                 resp = await client.read_response(channel)
             _LOGGER.debug("door_init resp %d: %s", i + 1, resp.hex())
+            answered = True
         except TimeoutError:
             _LOGGER.debug("door_init resp %d: timeout", i + 1)
 
@@ -132,6 +135,7 @@ async def _open_door_on_channel(client: IconaBridgeClient, channel: Channel, con
         await _send_open_and_confirm(client, channel, our_addr, door)
     else:
         await _send_open_and_confirm_for_actuator(client, channel, apt_addr, door)
+    return answered
 
 
 async def _send_open_and_confirm(
