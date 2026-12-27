@@ -63,12 +63,14 @@ Platforms: `BINARY_SENSOR, BUTTON, CAMERA, EVENT, IMAGE, LOCK, SENSOR` | Min HA:
 ```bash
 # First time — create venv
 uv venv .venv
-uv pip install -p .venv/bin/python pytest pytest-asyncio aiohttp av pytest-cov pyturbojpeg homeassistant freezegun syrupy pytest-aiohttp
+uv pip install -p .venv/bin/python pytest pytest-asyncio aiohttp av pytest-cov pyturbojpeg homeassistant freezegun syrupy pytest-aiohttp pytest-socket
 ```
 
 ⚠️ Do NOT install `pytest-homeassistant-custom-component` — its bundled pytest-socket plugin
 blocks socket creation and fails the two `test_video_flow_integration.py` tests (verified
 2026-08-11). Install `homeassistant` directly instead, as above.
+`pytest-socket` on its own is fine and needed: it provides the `socket_enabled` fixture that
+`test_rtsp_server.py` uses, and blocks nothing by default.
 
 ```bash
 # All tests
