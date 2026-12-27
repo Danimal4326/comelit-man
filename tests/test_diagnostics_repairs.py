@@ -31,6 +31,16 @@ def _make_entry(*, connected: bool = True, has_config: bool = True, session_acti
         coordinator.device_config.apt_address = "SB000006"
         coordinator.device_config.apt_subaddress = 1
         coordinator.device_config.caller_address = "SB100001"
+        coordinator.device_config.raw = {
+            "vip": {
+                "user-parameters": {
+                    "entrance-address-book": [
+                        {"id": 0, "name": "Inner", "apt-address": "SB100001", "password": "hunter2"},
+                        {"id": 1, "name": "Outer", "apt-address": "SB100002"},
+                    ]
+                }
+            }
+        }
         coordinator.device_config.doors = [MagicMock(), MagicMock()]
         coordinator.device_config.cameras = [MagicMock()]
     else:
@@ -62,6 +72,22 @@ class TestDiagnostics:
         assert result["device_config"]["apt_address"] == "SB000006"
         assert result["device_config"]["door_count"] == 2
         assert result["device_config"]["camera_count"] == 1
+
+    @pytest.mark.asyncio
+    async def test_lists_every_entrance_panel(self):
+        result = await async_get_config_entry_diagnostics(MagicMock(), _make_entry())
+        assert result["device_config"]["entrance_panels"] == [
+            {"id": 0, "name": "Inner", "apt-address": "SB100001"},
+            {"id": 1, "name": "Outer", "apt-address": "SB100002"},
+        ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("raw", [None, {}, {"vip": {"user-parameters": {"entrance-address-book": None}}}])
+    async def test_entrance_panels_empty_without_book(self, raw):
+        entry = _make_entry()
+        entry.runtime_data.device_config.raw = raw
+        result = await async_get_config_entry_diagnostics(MagicMock(), entry)
+        assert result["device_config"]["entrance_panels"] == []
 
     @pytest.mark.asyncio
     async def test_device_config_none_when_not_loaded(self):
@@ -105,3 +131,34 @@ class TestRepairs:
     async def test_unknown_issue_raises_value_error(self):
         with pytest.raises(ValueError, match="Unknown issue"):
             await async_create_fix_flow(MagicMock(), "nonexistent_issue", None)
+
+
+@pytest.mark.asyncio
+async def test_diagnostics_list_door_config():
+    """Each door's addressing is in diagnostics (needed to debug actuators, issue #5)."""
+    from custom_components.comelit_man.models import Door
+
+    entry = _make_entry(has_config=True)
+    entry.runtime_data.device_config.doors = [
+        Door(id=0, index=0, name="Serratura", apt_address="SB100001", output_index=0),
+        Door(
+            id=1,
+            index=1,
+            name="Attuatore generico",
+            apt_address="SB000001",
+            output_index=1,
+            is_actuator=True,
+            module_index=1,
+        ),
+    ]
+    result = await async_get_config_entry_diagnostics(MagicMock(), entry)
+    doors = result["device_config"]["doors"]
+    assert doors[1] == {
+        "name": "Attuatore generico",
+        "apt_address": "SB000001",
+        "output_index": 1,
+        "module_index": 1,
+        "is_actuator": True,
+        "secure_mode": False,
+    }
+    assert doors[0]["is_actuator"] is False

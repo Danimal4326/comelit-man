@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -79,6 +80,27 @@ class TestOpenDoorFastPath:
 
         assert client.read_response.await_count == 2
         assert client.send_binary.await_count == 5
+
+    @pytest.mark.asyncio
+    async def test_log_says_sent_when_the_panel_does_not_reply(self, caplog):
+        """No door_init reply: the log must not claim the door opened."""
+        client = _make_client(ctpp_channel=MagicMock())
+        client.read_response = AsyncMock(side_effect=TimeoutError)
+
+        with caplog.at_level(logging.INFO, logger="custom_components.comelit_man.door"):
+            await open_door(HOST, PORT, TOKEN, client, _make_config(), _make_door())
+
+        assert "open sent, the panel did not reply (fast path)" in caplog.text
+        assert "opened successfully" not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_log_says_opened_when_the_panel_replies(self, caplog):
+        client = _make_client(ctpp_channel=MagicMock())
+
+        with caplog.at_level(logging.INFO, logger="custom_components.comelit_man.door"):
+            await open_door(HOST, PORT, TOKEN, client, _make_config(), _make_door())
+
+        assert "opened successfully (fast path)" in caplog.text
 
     @pytest.mark.asyncio
     async def test_uses_existing_ctpp_channel(self):

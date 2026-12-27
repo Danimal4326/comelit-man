@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.9.1
+
+### Bug fixes
+
+- **Generic actuators ("Attuatore generico") open during a call** — during a ring or an answered call they got the entrance lock's in-call open, which the panel accepts and an actuator ignores (#5; the same on a 6741W in homebridge-comelit-doorbell#59). They now get their own command, sent inside the call, and a ringing call is not answered first. Confirmed on a 6741W (fw 2.1.0), before and after answering
+- **The entrance lock still works after the actuator in the same call** — the panel ends the actuator command's own connection with a RELEASE that looks like the call's. Replies on the actuator's connection are kept apart, so the call goes on, and the log shows the connection of every release
+- **Actuators are sent their own module and output** — the actuator frame carried a fixed module 255, output 1 (the panel's built-in actuator). The `module-index` / `output-index` from the panel's `actuator-address-book` are now used; module 255 still gets exactly the same bytes. Not yet tested on an external actuator module
+- **Door log line no longer claims success it can't know** — when the panel answers none of the door frames, the log says the open was sent without confirmation instead of "opened successfully"
+
+### Diagnostics
+
+- Each door's addressing (address, output, module, actuator or not) and every entrance panel (id, name, address) are listed; the parsed doors are logged at debug
+
 ## 1.9.0
 
 ### Features

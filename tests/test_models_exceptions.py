@@ -37,9 +37,9 @@ class TestDoor:
         d = Door(id=1, index=0, name="X", apt_address="A", output_index=0)
         assert d.secure_mode is False
 
-    def test_default_module_index_zero(self):
+    def test_default_module_index_is_builtin_actuator(self):
         d = Door(id=1, index=0, name="X", apt_address="A", output_index=0)
-        assert d.module_index == 0
+        assert d.module_index == 255
 
     def test_actuator_flag_set(self):
         d = Door(id=1, index=0, name="Gate", apt_address="A", output_index=0, is_actuator=True)
