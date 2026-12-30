@@ -118,6 +118,8 @@ exist for HomeKit, voice assistants, and the lock card.
 
 `missed_call` fires when a ring's passive video session ends without the Answer button being pressed (~2 minutes after the ring), or immediately if inbound video fails to start.
 
+**Switch Panel (experimental):** for systems with more than one entrance panel. The button is disabled by default; enable it on the device page. With no call running it calls the first entrance. During a call it hangs up and calls again, which should show the next entrance, as the Comelit app does. It does nothing while someone is ringing. It has not been confirmed on a two-panel system yet, so please report your result in [issue #5](https://github.com/Danimal4326/comelit-man/issues/5).
+
 ### Lovelace Cards
 
 Two custom cards are automatically registered on startup — both are optional.
