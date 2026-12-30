@@ -500,7 +500,7 @@ class ComelitLocalCoordinator(DataUpdateCoordinator[DeviceConfig]):
 
             self._video_stopped_by_user = False
             previous = self._video_session
-            if previous is not None and not by_user:
+            if previous is not None and not by_user and not previous.inbound:
                 # An automatic restart must stay on the entrance being
                 # watched; hanging up and calling back moves to the next one.
                 previous.skip_hang_up()

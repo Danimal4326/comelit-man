@@ -17,7 +17,6 @@ from custom_components.comelit_man import coordinator as coord_mod
 from custom_components.comelit_man.ctpp import ctpp_register, ctpp_reregister
 from custom_components.comelit_man.models import DeviceConfig, PushEvent
 from custom_components.comelit_man.protocol import ack_word, encode_ctpp_init, fin_word
-from custom_components.comelit_man.video_call import _transform_device_ts
 from custom_components.comelit_man.vip_listener import VipEventListener
 
 APT = "SB000006"
@@ -62,13 +61,6 @@ class TestAckWord:
     def test_fin_word_does_not_advance_seq(self):
         ts = struct.unpack("<I", bytes([0x98, 0xC2, 0x05, 0x07]))[0]
         assert struct.pack("<I", fin_word(ts)) == bytes([0x18, 0xC2, 0x07, 0x05])
-
-    def test_equals_transform_for_device_initiated_connections(self):
-        # Device-opened connections have the top bit clear: XOR == OR, so the
-        # listener's switch from _transform_device_ts changes nothing there.
-        for b0 in (0x00, 0x12, 0x7F):
-            ts = struct.unpack("<I", bytes([b0, 0x34, 0x56, 0x78]))[0]
-            assert ack_word(ts) == _transform_device_ts(ts)
 
 
 # ---------------------------------------------------------------------------

@@ -179,10 +179,10 @@ class TestCtppMonitorLoop:
 
     @pytest.mark.asyncio
     async def test_ctpp_keepalive_is_acked(self):
-        """0x1840/0x0000 keepalive is ACKed with 0x1800 using transform(device_ts)."""
+        """0x1840/0x0000 keepalive is ACKed with 0x1800 and the ack unchanged."""
         import struct
 
-        from custom_components.comelit_man.video_call import _transform_device_ts
+        from custom_components.comelit_man.protocol import fin_word
 
         session = self._make_session()
 
@@ -219,9 +219,9 @@ class TestCtppMonitorLoop:
         assert len(sent_data) == 1
         prefix = struct.unpack_from("<H", sent_data[0], 0)[0]
         assert prefix == 0x1800
-        # ACK timestamp must be transform(device_ts), not a counter
+        # An empty frame uses no sequence number: conn flipped, seq and ack swapped, no +1
         ack_ts = struct.unpack_from("<I", sent_data[0], 2)[0]
-        assert ack_ts == _transform_device_ts(DEV_TS)
+        assert ack_ts == fin_word(DEV_TS)
         # self._call_counter must NOT be updated by an ACK
         assert session._call_counter == 0
 
@@ -408,7 +408,7 @@ class TestCtppMonitorLoop:
         """
         import struct
 
-        from custom_components.comelit_man.video_call import _transform_device_ts
+        from custom_components.comelit_man.protocol import ack_word
 
         session = self._make_session()
         sent_data = []
@@ -442,7 +442,7 @@ class TestCtppMonitorLoop:
         prefix = struct.unpack_from("<H", sent_data[0], 0)[0]
         assert prefix == 0x1800, f"Expected 0x1800 ACK, got 0x{prefix:04X}"
         ack_ts = struct.unpack_from("<I", sent_data[0], 2)[0]
-        assert ack_ts == _transform_device_ts(DEV_TS)
+        assert ack_ts == ack_word(DEV_TS)
 
 
 class TestAckDeviceRtpcLink:
@@ -2026,7 +2026,7 @@ class TestAnswerInbound:
         transform(device_ts) ACKs, waits for device RTPC, starts audio."""
         import struct
 
-        from custom_components.comelit_man.video_call import _transform_device_ts
+        from custom_components.comelit_man.protocol import ack_word
 
         session, mock_client, mock_receiver, ctpp_ch, _ = self._make_session()
 
@@ -2060,8 +2060,8 @@ class TestAnswerInbound:
         # Transform-based ACKs for 0x000A and 0x000E
         from custom_components.comelit_man.protocol import encode_call_response_ack
 
-        assert encode_call_response_ack(our_addr, our_base, _transform_device_ts(DEV_TS_A)) in sent_payloads
-        assert encode_call_response_ack(our_addr, our_base, _transform_device_ts(DEV_TS_E)) in sent_payloads
+        assert encode_call_response_ack(our_addr, our_base, ack_word(DEV_TS_A)) in sent_payloads
+        assert encode_call_response_ack(our_addr, our_base, ack_word(DEV_TS_E)) in sent_payloads
 
         # Audio sender started with device RTPC req_id
         assert mock_receiver.start_audio_sender.call_count == 1

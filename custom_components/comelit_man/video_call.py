@@ -9,6 +9,8 @@ import struct
 import time
 from typing import TYPE_CHECKING
 
+from .vip_listener import CALL_TAG_FLOOR, parse_ctpp_message
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -19,6 +21,7 @@ from .ctpp import ctpp_init_sequence
 from .exceptions import VideoCallError
 from .models import DeviceConfig
 from .protocol import (
+    ack_word,
     encode_actuator_init,
     encode_actuator_open,
     encode_answer_peer,
@@ -32,6 +35,7 @@ from .protocol import (
     encode_setup_ack,
     encode_video_close,
     encode_video_config,
+    fin_word,
 )
 from .rtp_receiver import RtpReceiver
 from .rtsp_server import LocalRtspServer
@@ -56,16 +60,17 @@ _CTR_INCR_BYTE5 = 0x01000000  # only byte[5] increments
 _CTR_INCR_BOTH = 0x01010000  # both byte[4] and byte[5] increment
 
 
-def _transform_device_ts(dev_ts: int) -> int:
-    """Derive our 0x1800 ACK timestamp from the device's message timestamp.
+def _ack_for(frame: bytes) -> int:
+    """Return the word of our ACK (0x1800) for a device frame.
 
-    PCAP-verified: every client 0x1800 ACK uses this transform of the
-    device's LE32 timestamp, not an independent counter.
+    An empty frame is a keepalive probe: it uses no sequence number, so the
+    ack stays the same.  Counting it made the panel repeat the probe five
+    times and then drop the video, 20 s into every call we placed (6701W,
+    2026-12-30).
     """
-    rb = bytearray(struct.pack("<I", dev_ts))
-    rb[0] |= 0x80
-    rb[2], rb[3] = rb[3], (rb[2] + 1) & 0xFF
-    return int(struct.unpack("<I", bytes(rb))[0])
+    device_ts: int = struct.unpack_from("<I", frame, 2)[0]
+    empty = len(frame) >= 8 and struct.unpack_from(">H", frame, 6)[0] == 0
+    return fin_word(device_ts) if empty else ack_word(device_ts)
 
 
 class VideoCallSession:
@@ -97,13 +102,14 @@ class VideoCallSession:
     # Connection id the panel's replies to our in-call actuator command carry;
     # None until one is sent.
     _actuator_reply_conn: bytes | None = None
-    # The sequence number the device expects from us next on our own call.
+    # The sequence number the device last said it expects from us next.
     _peer_expects: int | None = None
     # True once the current press's result is logged: the panel repeats its
     # reply every few seconds until the call ends.
     _actuator_result_logged: bool = False
-    # True from our own call's INVITE until it is hung up.  Never set for a
-    # ring: that call is the panel's, and other receivers may be ringing.
+    # True while the call is ours to hang up: from our own INVITE, or once the
+    # panel accepted our answer to a ring.  Not for an unanswered ring, which
+    # other receivers may still be ringing for.
     _call_placed: bool = False
     # Audio and video channel ids to close when hanging up; None until opened.
     _media_ids: tuple[int, int] | None = None
@@ -161,7 +167,7 @@ class VideoCallSession:
         # Determines whether _cleanup removes CTPP/CSPB from the client registry.
         self._owns_ctpp: bool = False
         # Shared CTPP counter — used for outbound messages (door open, answer peer).
-        # NOT updated by ACKs: ACKs use _transform_device_ts, not this counter.
+        # NOT updated by ACKs: ACKs use _ack_for, not this counter.
         # Protected by _ctpp_lock so concurrent senders don't collide on the wire.
         self._call_counter: int = 0
         self._ctpp_lock: asyncio.Lock = asyncio.Lock()
@@ -172,7 +178,7 @@ class VideoCallSession:
         self._inbound: bool = False
         # Set by answer_inbound() before sending peer+call_accepted; the CTPP monitor
         # routes non-CALL_END 0x1840 messages here so the drain loop can ACK them
-        # with the correct transform format instead of the monitor's own ACK path.
+        # with the correct ACK format instead of the monitor's own ACK path.
         self._answer_handoff: asyncio.Queue[bytes] | None = None
 
     @property
@@ -703,6 +709,8 @@ class VideoCallSession:
         if self._peer_expects is not None:
             seq = (self._peer_expects - 1) & 0xFF
             self._call_counter = (self._call_counter & 0xFF00FFFF) | (seq << 16)
+            # Used up: until the device acks again, count from here.
+            self._peer_expects = None
 
     async def _hang_up(self) -> None:
         """Hang up a call we placed, as the Comelit app does.
@@ -710,7 +718,8 @@ class VideoCallSession:
         RELEASE, audio off, then video off with the connection closed.  Without
         it the panel kept the call until its own timer ran out.  Calling again
         right after is also how the app moves on to the next entrance panel
-        (issue #5).  A ring's call is left alone.
+        (issue #5).  An answered ring gets the RELEASE only, as the Homebridge
+        plugin does; left open, the panel refused the next call.
         """
         if not self._call_placed:
             return
@@ -720,7 +729,7 @@ class VideoCallSession:
         if ctpp is None or not client.connected:
             return
         our_addr = f"{self._config.apt_address}{self._config.apt_subaddress}"
-        entrance_addr = self._config.caller_address or our_addr
+        entrance_addr = self._config.apt_address if self._inbound else self._config.caller_address or our_addr
         conn = struct.pack("<I", self._call_counter)[:2]
         try:
             async with asyncio.timeout(_HANGUP_TIMEOUT), self._ctpp_lock:
@@ -842,26 +851,26 @@ class VideoCallSession:
                     else:
                         # Keepalive (0x0000) or any other non-CALL_END 0x1840.
                         # If answer_inbound() is draining, forward to its handoff queue
-                        # so it can ACK 0x000A/0x000E with the correct transform format.
-                        # Otherwise ACK with transform(device_ts) — PCAP-verified: every
+                        # so it can ACK 0x000A/0x000E with the correct ACK format.
+                        # Otherwise ACK with _ack_for() — PCAP-verified: every
                         # client 0x1800 ACK uses this format, not a counter.
                         if self._answer_handoff is not None:
                             await self._answer_handoff.put(resp)
                         else:
-                            ack_ts = _transform_device_ts(struct.unpack_from("<I", resp, 2)[0])
+                            ack_ts = _ack_for(resp)
                             await client.send_binary(ctpp, encode_call_response_ack(our_addr, entrance_addr, ack_ts))
                             _LOGGER.debug(
-                                "CTPP monitor: ACKed 0x1840/0x%04X (sub=0x%04X, transform)",
+                                "CTPP monitor: ACKed 0x1840/0x%04X (sub=0x%04X)",
                                 action,
                                 sub,
                             )
                 elif msg_type == 0x1860:
                     # Device 0x1860 messages during an active session (e.g.
                     # 0x000A RTPC link that _ack_device_rtpc_link missed, or
-                    # other device-initiated messages) — ACK with transform(device_ts).
-                    ack_ts = _transform_device_ts(struct.unpack_from("<I", resp, 2)[0])
+                    # other device-initiated messages) — ACK with _ack_for().
+                    ack_ts = _ack_for(resp)
                     await client.send_binary(ctpp, encode_call_response_ack(our_addr, entrance_addr, ack_ts))
-                    _LOGGER.debug("CTPP monitor: ACKed 0x1860/0x%04X (transform)", action)
+                    _LOGGER.debug("CTPP monitor: ACKed 0x1860/0x%04X", action)
                     if action == 0x0001:  # IN_ALERTING — a ring arrived mid-call
                         self._forward_ring(resp)
                 elif msg_type == 0x1800:
@@ -893,10 +902,6 @@ class VideoCallSession:
         """
         if self._on_ring is None:
             return
-        # Local import: vip_listener imports _transform_device_ts from this
-        # module, so a top-level import here would be circular.
-        from .vip_listener import CALL_TAG_FLOOR, parse_ctpp_message
-
         msg = parse_ctpp_message(data)
         if msg is None:
             return
@@ -936,7 +941,7 @@ class VideoCallSession:
         confirmed to work identically on the shared-connection architecture.
 
         Sequence (from working reference implementation):
-        1. ACK CALL_END with transform(device_ts) — PCAP-verified format
+        1. ACK CALL_END with ack_word(device_ts) — PCAP-verified format
         2. CTPP init + ACK pair (resets device-side session state)
         3. New call_init + codec exchange (reuse existing RTPC channels)
         4. RTPC_LINK + VIDEO_CONFIG
@@ -948,9 +953,9 @@ class VideoCallSession:
         apt_addr = our_addr[:-1]
         apt_sub = int(our_addr[-1])
 
-        # 1. ACK CALL_END — use transform(device_ts) per PCAP; fall back to
+        # 1. ACK CALL_END — use ack_word(device_ts) per PCAP; fall back to
         # counter increment if caller did not provide the device timestamp.
-        ack_ts = _transform_device_ts(call_end_ts) if call_end_ts else (call_counter + _CTR_INCR_BYTE5) & 0xFFFFFFFF
+        ack_ts = ack_word(call_end_ts) if call_end_ts else (call_counter + _CTR_INCR_BYTE5) & 0xFFFFFFFF
         await client.send_binary(
             ctpp,
             encode_call_response_ack(our_addr, entrance_addr, ack_ts),
@@ -1296,7 +1301,8 @@ class VideoCallSession:
         if struct.unpack_from(">H", resp, 6)[0] != 0x0003 or struct.unpack_from(">H", resp, 8)[0] != 0x000E:
             return False
         cause = resp[10]
-        ack_ts = _transform_device_ts(struct.unpack_from("<I", resp, 2)[0])
+        self._call_placed = False  # the device ended it: nothing to hang up
+        ack_ts = _ack_for(resp)
         await client.send_binary(ctpp, encode_call_response_ack(our_addr, entrance_addr, ack_ts))
         _LOGGER.info("Inbound call released by the device (cause %d, connection %s)", cause, resp[2:4].hex())
         if self._on_release:
@@ -1331,11 +1337,11 @@ class VideoCallSession:
 
     def _note_peer_frame(self, data: bytes) -> None:
         """Track the device's sequence on the call's connection (for our ack byte)."""
-        if not self._inbound:
-            own = struct.pack("<I", self._call_counter)
-            if len(data) < 6 or data[1] != 0x18 or data[2] != own[0] ^ 0x80 or data[3] != own[1]:
-                return
+        own = struct.pack("<I", self._call_counter)
+        if len(data) >= 6 and data[1] == 0x18 and data[2] == own[0] ^ 0x80 and data[3] == own[1]:
             self._peer_expects = data[5]
+        elif not self._inbound:
+            return
         # DATA / DATA+FIN only (a SYN is a new ring on another connection),
         # and only frames that carry data consume a sequence number.
         if len(data) >= 8 and data[1] == 0x18 and data[0] in (0x40, 0x60) and struct.unpack_from(">H", data, 6)[0]:
@@ -1354,7 +1360,7 @@ class VideoCallSession:
 
         After SETUP_ACK the device sends its audio media request (body length
         0x000A) and VOICESTATUS (0x000E) on the ring's connection; both are
-        ACKed with transform(device_ts).  ``need_both`` waits for both (audio
+        ACKed with _ack_for().  ``need_both`` waits for both (audio
         setup), otherwise the first one is enough (door path).
         """
         if self._answer_handoff is None:
@@ -1374,10 +1380,9 @@ class VideoCallSession:
             msg_type = struct.unpack_from("<H", data, 0)[0]
             action = struct.unpack_from(">H", data, 6)[0]
             if msg_type == 0x1840 and action in (0x000A, 0x000E):
-                dev_ts = struct.unpack_from("<I", data, 2)[0]
                 await self._client.send_binary(
                     ctpp,
-                    encode_call_response_ack(our_addr, our_base, _transform_device_ts(dev_ts)),
+                    encode_call_response_ack(our_addr, our_base, _ack_for(data)),
                 )
                 seen.add(action)
         return bool(seen)
@@ -1419,7 +1424,9 @@ class VideoCallSession:
         finally:
             self._answer_handoff = None
 
-        if not accepted:
+        if accepted:
+            self._call_placed = True  # ours to hang up from here on
+        else:
             _LOGGER.warning("answer_inbound: the device did not acknowledge the answer")
         if not wait_audio:
             return accepted
@@ -1486,10 +1493,9 @@ class VideoCallSession:
         if ctpp is None or not self._active:
             raise RuntimeError("No active video CTPP channel")
         async with self._ctpp_lock:
-            if self._inbound:
-                self._next_counter()
-            else:
-                self._call_counter += _CTR_INCR_BYTE4
+            if not self._inbound:
+                self._sync_counter()
+            self._next_counter()
             payload = encode_door_open_during_video(
                 our_addr,
                 entrance_addr,

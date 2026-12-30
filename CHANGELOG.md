@@ -4,6 +4,9 @@
 
 ### Bug fixes
 
+- **Video no longer freezes about 40 seconds into a call Home Assistant placed** — the panel checks every call after 20 seconds with an empty frame. The reply counted that frame as a message, so the panel did not accept it and dropped the video
+- **Doors open during a call Home Assistant placed** — the command had the same wrong sequence number as the hang-up, so the panel could ignore it
+- **An answered ring is hung up when it ends** — it was left open, and the panel could refuse the next call for a while
 - **Live view and sound from outside the home network** — Home Assistant's STUN/TURN servers are now passed to go2rtc, which otherwise only offers its LAN address. Some networks, mobile ones in particular, may still need a TURN server or a VPN
 
 ## 1.10.0-beta.2

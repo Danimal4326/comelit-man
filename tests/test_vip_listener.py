@@ -706,13 +706,13 @@ class TestSendEventAckPayload:
 
     These tests decode the raw bytes sent to the wire and assert the correct
     values — they would have failed before the fix that changed _ack_ts to
-    _transform_device_ts(msg["timestamp"]) and entrance_addr to apt_addr.
+    ack_word(msg["timestamp"]) and entrance_addr to apt_addr.
     """
 
     @pytest.mark.asyncio
     async def test_call_init_ack_timestamp_is_transform_of_device_ts(self):
         """PREFIX_CALL_INIT ACK timestamp == transform(device_ts), not init_ts+ctr."""
-        from custom_components.comelit_man.video_call import _transform_device_ts
+        from custom_components.comelit_man.protocol import ack_word
 
         init_ts = 0x12000000
         device_ts = 0xA4C6B83B
@@ -729,7 +729,7 @@ class TestSendEventAckPayload:
 
         assert len(sent_payloads) == 1
         actual_ts = struct.unpack_from("<I", sent_payloads[0], 2)[0]
-        expected_ts = _transform_device_ts(device_ts)
+        expected_ts = ack_word(device_ts)
         wrong_ts = (init_ts + 0x01010000) & 0xFFFFFFFF
         assert actual_ts == expected_ts
         assert actual_ts != wrong_ts
@@ -766,7 +766,7 @@ class TestSendEventAckPayload:
         we opened): ack_word flips it back (XOR), where the old transform kept it
         set (OR).  For device-opened connections the two are identical.
         """
-        from custom_components.comelit_man.protocol import ack_word as _transform_device_ts
+        from custom_components.comelit_man.protocol import ack_word
 
         init_ts = 0x12000000
         device_ts = 0xDEADBEEF
@@ -783,7 +783,7 @@ class TestSendEventAckPayload:
 
         assert len(sent_payloads) == 1
         actual_ts = struct.unpack_from("<I", sent_payloads[0], 2)[0]
-        expected_ts = _transform_device_ts(device_ts)
+        expected_ts = ack_word(device_ts)
         wrong_ts = (init_ts + 0x01010000) & 0xFFFFFFFF
         assert actual_ts == expected_ts
         assert actual_ts != wrong_ts

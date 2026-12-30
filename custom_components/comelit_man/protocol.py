@@ -177,7 +177,7 @@ def ack_word(device_ts: int) -> int:
 
 
 def fin_word(device_ts: int) -> int:
-    """Like ack_word, for answering a device FIN with a FIN (seq not advanced)."""
+    """Like ack_word, for a device frame that uses no sequence number (a FIN or an empty frame)."""
     c0 = (device_ts & 0xFF) ^ 0x80
     c1 = (device_ts >> 8) & 0xFF
     seq = (device_ts >> 16) & 0xFF
