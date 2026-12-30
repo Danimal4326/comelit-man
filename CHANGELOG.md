@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.10.0-beta.1
+
+### Features
+
+- **Switch Panel button** (disabled by default) — for systems with more than one entrance panel, like key 2 on the monitor: it calls the first entrance, and during a call it hangs up and calls straight back, which is what the Comelit app does to show the next one (captured on a 6741W, #5). A ring is never dropped. To be confirmed on a real two-panel system
+- **Calls placed by Home Assistant are hung up properly** — Stop / Hang up now sends the Comelit app's own hang-up; before, the panel was left to end the call itself. Rings are not affected, and an automatic restart of a watched call still goes without a hang-up, so it stays on the same entrance
+
+### Other changes
 
 - **Quieter log after an actuator press** — the panel repeats its reply every few seconds until the call ends; the result is now logged once per press (repeats at debug)
 - The client no longer needs a running event loop to be created (`time.monotonic()` instead of the loop's clock); no change in Home Assistant

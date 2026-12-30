@@ -10,6 +10,9 @@
       "video_stop": {
         "name": "Stop Video Feed"
       },
+      "switch_panel": {
+        "name": "Switch Panel"
+      },
       "answer_doorbell": {
         "name": "Answer Doorbell"
       }

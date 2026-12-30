@@ -97,6 +97,7 @@ The integration does not persist any state outside the config entry, so no manua
 |--------|-------------|
 | `button.comelit_intercom_<door_name>` | Press to open a door or gate (e.g., `button.comelit_intercom_actuator`) |
 | `button.comelit_intercom_start_video_feed` | Manually start the intercom video call |
+| `button.comelit_intercom_switch_panel` | With several entrance panels: call the first one, or during a call move to the next (disabled by default) |
 | `button.comelit_intercom_stop_video_feed` | Stop the active video call |
 | `camera.comelit_intercom_live_feed` | Live video stream from the door panel via local RTSP |
 | `camera.comelit_intercom_<name>` | RTSP stream from each additional configured camera |

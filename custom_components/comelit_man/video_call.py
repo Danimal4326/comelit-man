@@ -26,9 +26,11 @@ from .protocol import (
     encode_call_init,
     encode_call_response_ack,
     encode_door_open_during_video,
+    encode_release,
     encode_rtpc2_ready,
     encode_rtpc_link,
     encode_setup_ack,
+    encode_video_close,
     encode_video_config,
 )
 from .rtp_receiver import RtpReceiver
@@ -38,6 +40,8 @@ _LOGGER = logging.getLogger(__name__)
 
 # Pause between OPEN_ACTUATOR and the actuator's open + confirm frames (s).
 _ACTUATOR_INIT_PAUSE = 0.3
+# Longest a stop may wait for the hang-up to be sent.
+_HANGUP_TIMEOUT = 2.0
 
 VIDEO_RESPONSE_TIMEOUT = 5.0  # device can be slow to respond to CTPP signaling
 VIDEO_SESSION_TIMEOUT = 120.0
@@ -85,6 +89,7 @@ class VideoCallSession:
 
     # Class defaults so sessions built without __init__ (tests) read sane values.
     _inbound: bool = False
+    _call_counter: int = 0
     # The device's next expected ack on the ring's connection (its last DATA
     # seq + 1), tracked from its frames; None until one is seen.
     _peer_ack: int | None = None
@@ -95,6 +100,18 @@ class VideoCallSession:
     # True once the current press's result is logged: the panel repeats its
     # reply every few seconds until the call ends.
     _actuator_result_logged: bool = False
+    # True from our own call's INVITE until it is hung up.  Never set for a
+    # ring: that call is the panel's, and other receivers may be ringing.
+    _call_placed: bool = False
+    # Audio and video channel ids to close when hanging up; None until opened.
+    _media_ids: tuple[int, int] | None = None
+    # When this call was hung up, and the connection id of the frames the
+    # panel may still send for it.
+    _hung_up_at: float | None = None
+    _ended_conn: bytes | None = None
+    # The same of the call this one replaces.
+    _previous_hung_up_at: float | None = None
+    _stale_conn: bytes | None = None
 
     # Channel names opened by start() — cleaned up on stop without
     # disconnecting the shared client.
@@ -110,8 +127,14 @@ class VideoCallSession:
         on_timeout: Callable[[], None] | None = None,
         on_ring: Callable[[str, int], None] | None = None,
         on_release: Callable[[int], None] | None = None,
+        previous: VideoCallSession | None = None,
     ) -> None:
         self._client = client
+        # The call hung up just before this one: its last frames still arrive
+        # on the shared CTPP channel and must not be taken for ours.
+        if previous is not None:
+            self._previous_hung_up_at = previous._hung_up_at
+            self._stale_conn = previous._ended_conn
         # Invoked with the RELEASE cause when the device ends an inbound call
         # (10 = answered by another receiver, 0 = caller left / timed out).
         self._on_release = on_release
@@ -156,6 +179,11 @@ class VideoCallSession:
         return self._active
 
     @property
+    def inbound(self) -> bool:
+        """Return True if the call was initiated by a ring."""
+        return self._inbound
+
+    @property
     def rtp_receiver(self) -> RtpReceiver | None:
         """Return the RTP receiver for getting video frames."""
         return self._rtp_receiver
@@ -173,6 +201,19 @@ class VideoCallSession:
     # CTPP signaling helpers (shared by start() and _inline_reestablish)
     # ------------------------------------------------------------------
 
+    async def _read_ctpp(self, client: IconaBridgeClient, ctpp: Channel) -> bytes:
+        """Read the next CTPP frame that is not left over from the previous call."""
+        while True:
+            data = await client.read_response(ctpp)
+            if self._is_stale(data):
+                continue
+            self._note_peer_frame(data)
+            return data
+
+    def _is_stale(self, data: bytes) -> bool:
+        """Return True for a frame of the call that was hung up before this one."""
+        return self._stale_conn is not None and len(data) >= 4 and data[1] == 0x18 and data[2:4] == self._stale_conn
+
     async def _run_codec_exchange(
         self,
         client: IconaBridgeClient,
@@ -185,7 +226,7 @@ class VideoCallSession:
         for i in range(10):
             try:
                 async with asyncio.timeout(VIDEO_RESPONSE_TIMEOUT):
-                    resp = await client.read_response(ctpp)
+                    resp = await self._read_ctpp(client, ctpp)
             except TimeoutError:
                 break
             if len(resp) < 2:
@@ -242,7 +283,7 @@ class VideoCallSession:
         for _ in range(5):
             try:
                 async with asyncio.timeout(VIDEO_RESPONSE_TIMEOUT):
-                    resp = await client.read_response(ctpp)
+                    resp = await self._read_ctpp(client, ctpp)
             except TimeoutError:
                 break
             if len(resp) < 2:
@@ -347,6 +388,10 @@ class VideoCallSession:
             call_ts = (init_ts + 1) & 0xFFFFFFFF
             call_init = encode_call_init(our_addr, entrance_addr, call_ts)
             await client.send_binary(ctpp, call_init)
+            call_counter = call_ts
+            self._call_counter = call_ts
+            self._call_placed = True
+            self._log_called_again()
 
             # Step 4: Open UDPM immediately after call init (PCAP order)
             udpm = await client.open_channel("UDPM", ChannelType.UAUT, trailing_byte=1)
@@ -393,11 +438,11 @@ class VideoCallSession:
             # PCAP shows client uses call_ts-based counter that increments
             # by 0x10000 per message sent, while device has a completely
             # different counter. We must NEVER adopt the device's counter.
-            call_counter = call_ts
+            # (call_counter was set to call_ts when the call init was sent.)
 
             try:
                 async with asyncio.timeout(VIDEO_RESPONSE_TIMEOUT):
-                    resp1 = await client.read_response(ctpp)
+                    resp1 = await self._read_ctpp(client, ctpp)
                 if len(resp1) >= 6:
                     dev_counter = struct.unpack_from("<I", resp1, 2)[0]
                     _LOGGER.debug(
@@ -431,6 +476,7 @@ class VideoCallSession:
             # PCAP-verified: media_req_id = RTPC2 server_channel_id (device-assigned).
             # In PCAP: RTPC2 server_channel_id=0x606E (= UDPM server_channel_id + 2).
             media_req_id = rtpc2.server_channel_id
+            self._media_ids = (rtpc1.server_channel_id, media_req_id)
             _LOGGER.debug(
                 "RTPC channels: rtpc1=0x%04X, rtpc2(media)=0x%04X",
                 rtpc1.request_id,
@@ -576,6 +622,8 @@ class VideoCallSession:
             return receiver
 
         except Exception as e:
+            if self._call_placed:
+                self._call_counter = call_counter
             await self._cleanup()
             raise VideoCallError(
                 translation_domain=DOMAIN,
@@ -606,6 +654,8 @@ class VideoCallSession:
                 with contextlib.suppress(BaseException):
                     await asyncio.wait([task], timeout=2.0)
 
+        await self._hang_up()
+
         receiver, self._rtp_receiver = self._rtp_receiver, None
         if receiver:
             with contextlib.suppress(Exception):
@@ -628,6 +678,55 @@ class VideoCallSession:
                 if name in ("CTPP", "CSPB") and not self._owns_ctpp:
                     continue
                 client.remove_channel(name)
+
+    def _log_called_again(self) -> None:
+        """Log how soon after the previous hang-up this call was placed."""
+        if self._previous_hung_up_at is not None:
+            _LOGGER.info(
+                "Called the entrance again %.2f s after hanging up", time.monotonic() - self._previous_hung_up_at
+            )
+
+    def skip_hang_up(self) -> None:
+        """Let the next call replace this one without a hang-up."""
+        self._call_placed = False
+
+    async def _hang_up(self) -> None:
+        """Hang up a call we placed, as the Comelit app does.
+
+        RELEASE, audio off, then video off with the connection closed.  Without
+        it the panel kept the call until its own timer ran out.  Calling again
+        right after is also how the app moves on to the next entrance panel
+        (issue #5).  A ring's call is left alone.
+        """
+        if not self._call_placed:
+            return
+        self._call_placed = False
+        client = self._client
+        ctpp = client.get_channel("CTPP") if client else None
+        if ctpp is None or not client.connected:
+            return
+        our_addr = f"{self._config.apt_address}{self._config.apt_subaddress}"
+        entrance_addr = self._config.caller_address or our_addr
+        conn = struct.pack("<I", self._call_counter)[:2]
+        try:
+            async with asyncio.timeout(_HANGUP_TIMEOUT), self._ctpp_lock:
+                media = self._media_ids
+                await client.send_binary(
+                    ctpp, encode_release(our_addr, entrance_addr, self._next_counter(), fin=media is None)
+                )
+                self._hung_up_at = time.monotonic()
+                self._ended_conn = bytes([conn[0] ^ 0x80, conn[1]])
+                if media is not None:
+                    audio_id, video_id = media
+                    await client.send_binary(
+                        ctpp, encode_rtpc_link(our_addr, entrance_addr, audio_id, self._next_counter(), refresh=True)
+                    )
+                    await client.send_binary(
+                        ctpp, encode_video_close(our_addr, entrance_addr, video_id, self._next_counter())
+                    )
+            _LOGGER.info("Hung up the call to the entrance")
+        except Exception:
+            _LOGGER.debug("Could not hang up the call", exc_info=True)
 
     @staticmethod
     async def _tcp_video_loop(
@@ -685,7 +784,7 @@ class VideoCallSession:
                     continue
                 if len(resp) < 2:
                     continue
-                if self._is_actuator_reply(resp):
+                if self._is_stale(resp) or self._is_actuator_reply(resp):
                     continue
                 self._note_peer_frame(resp)
                 msg_type = struct.unpack_from("<H", resp, 0)[0]
@@ -861,6 +960,10 @@ class VideoCallSession:
         call_ts = (init_ts + 1) & 0xFFFFFFFF
         call_counter = call_ts
         await client.send_binary(ctpp, encode_call_init(our_addr, entrance_addr, call_ts))
+        if not self._inbound:
+            # A new connection: a hang-up from here on must name this one.
+            self._call_counter = call_ts
+            self._peer_ack = None
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(VIDEO_RESPONSE_TIMEOUT):
                 await client.read_response(ctpp)
@@ -953,6 +1056,8 @@ class VideoCallSession:
         _ctpp_monitor_loop may have sent during the 6s readiness wait.
         """
         async with self._ctpp_lock:
+            if self._hung_up_at is not None:
+                return
             self._call_counter += _CTR_INCR_BYTE4
             await client.send_binary(
                 ctpp,
@@ -1209,7 +1314,11 @@ class VideoCallSession:
         return True
 
     def _note_peer_frame(self, data: bytes) -> None:
-        """Track the device's sequence on the ring's connection (for our ack byte)."""
+        """Track the device's sequence on the call's connection (for our ack byte)."""
+        if not self._inbound:
+            own = struct.pack("<I", self._call_counter)
+            if len(data) < 4 or data[2] != own[0] ^ 0x80 or data[3] != own[1]:
+                return
         # DATA / DATA+FIN only (a SYN is a new ring on another connection),
         # and only frames that carry data consume a sequence number.
         if len(data) >= 8 and data[1] == 0x18 and data[0] in (0x40, 0x60) and struct.unpack_from(">H", data, 6)[0]:
