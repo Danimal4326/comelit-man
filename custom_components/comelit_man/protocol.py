@@ -177,7 +177,7 @@ def ack_word(device_ts: int) -> int:
 
 
 def fin_word(device_ts: int) -> int:
-    """Like ack_word, for answering a device FIN with a FIN (seq not advanced)."""
+    """Like ack_word, for a device frame that uses no sequence number (a FIN or an empty frame)."""
     c0 = (device_ts & 0xFF) ^ 0x80
     c1 = (device_ts >> 8) & 0xFF
     seq = (device_ts >> 16) & 0xFF
@@ -469,6 +469,42 @@ def encode_video_config(
         caller=caller,
         callee=callee,
         extra=bytes(extra),
+    )
+
+
+def encode_release(caller: str, callee: str, timestamp: int, fin: bool = False) -> bytes:
+    """Encode RELEASE, cause 0: hang up our own call.
+
+    Body ``00 0e 00`` padded to 4 bytes.  Captured from the Android app on a
+    6741W (2026-12-28), which then closes audio (``encode_rtpc_link`` with
+    refresh) and video (``encode_video_close``).  ``fin`` closes the
+    connection with it, for a call that never got its media channels.
+    """
+    buf = bytearray()
+    buf += struct.pack("<HI", 0x1860 if fin else 0x1840, timestamp)
+    buf += struct.pack(">HH", 0x0003, 0x000E)
+    buf += b"\x00\x00"  # cause 0, pad
+    buf += b"\xff\xff\xff\xff"
+    buf += _null_terminated(caller)
+    buf += callee.encode("ascii") + b"\x00\x00"
+    return bytes(buf)
+
+
+def encode_video_close(caller: str, callee: str, rtpc2_req_id: int, timestamp: int) -> bytes:
+    """Encode the last frame of a hang-up: video off, connection closed (FIN).
+
+    The video config frame with the top bit of its first byte set and every
+    field after the channel id zero (captured from the Android app).
+    """
+    extra = bytes([0x94, 0x02, 0x00, 0x00, 0x00, 0x00]) + struct.pack("<H", rtpc2_req_id) + bytes(18)
+    return _build_ctpp_video_msg(
+        prefix=0x1860,
+        timestamp=timestamp,
+        action=ACTION_VIDEO_CONFIG,
+        flags=0x0011,
+        caller=caller,
+        callee=callee,
+        extra=extra,
     )
 
 

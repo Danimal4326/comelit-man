@@ -501,6 +501,11 @@ class ComelitLocalCoordinator(DataUpdateCoordinator[DeviceConfig]):
                     raise RuntimeError(f"Reconnect failed: {err}") from err
 
             self._video_stopped_by_user = False
+            previous = self._video_session
+            if previous is not None and not by_user and not previous.inbound:
+                # An automatic restart must stay on the entrance being
+                # watched; hanging up and calling back moves to the next one.
+                previous.skip_hang_up()
             await self.async_stop_video()
 
             # Pause the VIP listener task so it doesn't consume CTPP messages
@@ -522,6 +527,7 @@ class ComelitLocalCoordinator(DataUpdateCoordinator[DeviceConfig]):
                 on_call_end=self._on_video_call_end,
                 on_timeout=self._on_video_call_end,
                 on_ring=self._on_ring_during_video,
+                previous=previous,
             )
             # Publish the session ONLY after start() has completed its
             # readiness gate (first real NAL queued).  Publishing earlier
@@ -554,6 +560,20 @@ class ComelitLocalCoordinator(DataUpdateCoordinator[DeviceConfig]):
             except Exception:
                 await self._ensure_vip_listener()
                 raise
+
+    async def async_switch_panel(self) -> None:
+        """Show the next entrance panel, like key 2 on the monitor.
+
+        With no call it places one, which the panel answers with the first
+        entrance.  During one it hangs up and calls the same address straight
+        back: that is all the Comelit app does when swiping between entrances
+        on a 6741W (captured 2026-12-28, issue #5).  A ring is never dropped.
+        """
+        session = self._video_session
+        if self._video_start_lock.locked() or (session is not None and session.inbound and session.active):
+            _LOGGER.info("Not switching the entrance panel: a ring or a starting call is in progress")
+            return
+        await self.async_start_video(by_user=True)
 
     async def async_ensure_video(self) -> bool:
         """Make sure a video session is running for a viewer that just connected.

@@ -251,7 +251,7 @@ class TestButtonSetupEntry:
         added: list = []
         await async_setup_entry(MagicMock(), entry, lambda ents: added.extend(ents))
         # 1 door button + start video + stop video + answer doorbell = 4
-        assert len(added) == 4
+        assert len(added) == 5
         assert isinstance(added[0], ComelitDoorButton)
         assert isinstance(added[1], ComelitStartVideoButton)
         assert isinstance(added[2], ComelitStopVideoButton)

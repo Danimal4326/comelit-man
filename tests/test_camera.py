@@ -6,6 +6,7 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from webrtc_models import RTCIceServer
 
 from custom_components.comelit_man.camera import (
     ComelitCamera,
@@ -516,8 +517,18 @@ def _wire_hass(cam):
     """Give the entity a hass whose background tasks actually run."""
     hass = MagicMock()
     hass.async_create_background_task = lambda coro, name: asyncio.get_event_loop().create_task(coro)
+    hass.data = {
+        "web_rtc_ice_servers": [],
+        "web_rtc_ice_servers_user": [RTCIceServer(urls="stun:stun.example.com:3478")],
+    }
     cam.hass = hass
     return hass
+
+
+def _offer(sdp, *extra_servers):
+    """The offer go2rtc should get: HA's servers (see _wire_hass) plus any extra ones."""
+    servers = [{"urls": ["stun:stun.example.com:3478"]}, *extra_servers]
+    return {"type": "webrtc", "value": {"type": "offer", "sdp": sdp, "ice_servers": servers}}
 
 
 def _session_with_ws(ws):
@@ -548,13 +559,37 @@ class TestWebRtcSignaling:
 
         session.ws_connect.assert_awaited_once()
         assert session.ws_connect.call_args.args[0].startswith("http://localhost:11984/api/ws?src=comelit_man_")
-        assert ws.sent[0] == {"type": "webrtc/offer", "value": "v=0\r\noffer"}
+        assert ws.sent[0] == _offer("v=0\r\noffer")
         kinds = [type(m).__name__ for m in sent]
         assert "WebRTCAnswer" in kinds
         assert "WebRTCCandidate" in kinds
         camera.close_webrtc_session("sess1")
         await asyncio.sleep(0)
         assert "sess1" not in camera._webrtc_sessions
+
+    @pytest.mark.asyncio
+    async def test_offer_carries_the_ice_servers(self, camera):
+        """go2rtc gets HA's STUN/TURN servers, or viewers outside the LAN can't connect."""
+        from homeassistant.components.web_rtc import async_register_ice_servers
+
+        hass = _wire_hass(camera)
+        turn = RTCIceServer(urls=["turn:turn.example.com"], username="u", credential="c")
+        async_register_ice_servers(hass, lambda: [turn])
+        # go2rtc answers an object offer with an object
+        ws = _FakeWs([_FakeWsMsg({"type": "webrtc", "value": {"type": "answer", "sdp": "v=0\r\nanswer"}})])
+        sent = []
+        with patch(
+            "custom_components.comelit_man.camera.go2rtc_endpoint",
+            return_value=(_session_with_ws(ws), "http://localhost:11984"),
+        ):
+            await camera.async_handle_async_webrtc_offer("sdp", "sess_ice", sent.append)
+            await asyncio.sleep(0.05)
+        assert ws.sent == [
+            _offer("sdp", {"urls": ["turn:turn.example.com"], "username": "u", "credential": "c"}),
+        ]
+        assert [m.answer for m in sent] == ["v=0\r\nanswer"]
+        camera.close_webrtc_session("sess_ice")
+        await asyncio.sleep(0)
 
     @pytest.mark.asyncio
     async def test_non_text_frame_ends_the_listener(self, camera):
@@ -657,7 +692,7 @@ class TestWebRtcSignaling:
             release.set()
             await offer
         assert ws.sent == [
-            {"type": "webrtc/offer", "value": "sdp"},
+            _offer("sdp"),
             {"type": "webrtc/candidate", "value": "candidate:1 1 udp 1 1.2.3.4 1 typ host"},
         ]
         camera.close_webrtc_session("sess_b")

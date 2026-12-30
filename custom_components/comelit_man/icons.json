@@ -9,6 +9,9 @@
       },
       "video_stop": {
         "default": "mdi:video-off"
+      },
+      "switch_panel": {
+        "default": "mdi:video-switch"
       }
     },
     "camera": {

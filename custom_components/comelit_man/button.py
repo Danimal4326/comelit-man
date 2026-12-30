@@ -37,6 +37,7 @@ async def async_setup_entry(
         entities.append(ComelitStartVideoButton(coordinator, entry.entry_id))
         entities.append(ComelitStopVideoButton(coordinator, entry.entry_id))
         entities.append(ComelitAnswerDoorbellButton(coordinator, entry.entry_id))
+        entities.append(ComelitSwitchPanelButton(coordinator, entry.entry_id))
 
     async_add_entities(entities)
 
@@ -146,6 +147,30 @@ class ComelitStopVideoButton(ComelitEntity, ButtonEntity):
             await self.coordinator.async_stop_video()
         except Exception:
             _LOGGER.exception("Failed to stop intercom video")
+
+
+class ComelitSwitchPanelButton(ComelitEntity, ButtonEntity):
+    """Button entity to show the next entrance panel (key 2 on the monitor)."""
+
+    _attr_translation_key = "switch_panel"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(
+        self,
+        coordinator: ComelitLocalCoordinator,
+        entry_id: str,
+    ) -> None:
+        """Initialize the switch panel button entity."""
+        super().__init__(coordinator, entry_id)
+        self._attr_unique_id = f"{entry_id}_switch_panel"
+
+    async def async_press(self) -> None:
+        """Call the entrance, or hang up and call the next one."""
+        try:
+            await self.coordinator.async_switch_panel()
+        except Exception:
+            _LOGGER.exception("Failed to switch the entrance panel")
 
 
 class ComelitAnswerDoorbellButton(ComelitEntity, ButtonEntity):

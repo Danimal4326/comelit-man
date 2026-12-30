@@ -1,9 +1,23 @@
 # Changelog
 
-## Unreleased
+## 1.10.0
 
+### Features
+
+- **Switch Panel button** (experimental, disabled by default) — for systems with more than one entrance panel, like key 2 on the monitor: it calls the first entrance, and during a call it hangs up and calls straight back, which is what the Comelit app does to show the next one (captured on a 6741W, #5). A ring is never dropped. Not yet confirmed on a real two-panel system
+- **Calls placed by Home Assistant are hung up properly** — Stop / Hang up now sends the Comelit app's own hang-up; before, the panel was left to end the call itself. An unanswered ring is left alone, and an automatic restart of a watched call still goes without a hang-up, so it stays on the same entrance
+- **Live view and sound from outside the home network** — Home Assistant's STUN/TURN servers are now passed to go2rtc, which otherwise only offers its LAN address. Some networks, mobile ones in particular, still need a TURN server or a VPN: see [Remote viewing](README.md#remote-viewing)
+
+### Bug fixes
+
+- **Video no longer freezes about 40 seconds into a call Home Assistant placed** — the panel checks every call after 20 seconds with an empty frame. The reply counted that frame as a message, so the panel did not accept it and dropped the video
+- **Doors open during a call Home Assistant placed** — the command had a wrong sequence number, so the panel could ignore it
+- **An answered ring is hung up when it ends** — it was left open, and the panel could refuse the next call for a while
 - **Last-ring picture is no longer black** — the first video frame of a ring is often black. The picture is now the best frame of the first 2.5 seconds. Idea and scoring from [superkekko's fork](https://github.com/superkekko/Comelit-intercom-HomeAssistant)
 - **Last-ring picture updates when the bell rings during a video call** — the new picture was stored, but Home Assistant was not told
+
+### Other changes
+
 - **Quieter log after an actuator press** — the panel repeats its reply every few seconds until the call ends; the result is now logged once per press (repeats at debug)
 - The client no longer needs a running event loop to be created (`time.monotonic()` instead of the loop's clock); no change in Home Assistant
 
