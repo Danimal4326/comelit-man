@@ -67,6 +67,17 @@ class TestHangUp:
         assert {f[5] for f in sent} == {0x95}
         assert session._ended_conn == b"\xe1\xba"
 
+    @pytest.mark.parametrize(("ack", "expected"), [("38", [0x38, 0x39, 0x3A]), ("ff", [0xFF, 0x00, 0x01])])
+    async def test_uses_the_sequence_the_panel_expects(self, ack, expected):
+        """6701W, 2026-12-29: we were at 39 while the panel still waited for 38."""
+        session = _session()
+        session._call_counter = _counter("c775396b")
+        session._note_peer_frame(bytes.fromhex(f"001847756e{ack}0000"))
+        await session.stop()
+        sent = _sent(session)
+        assert [f[4] for f in sent] == expected
+        assert {f[2:4] for f in sent} == {b"\xc7\x75"}
+
     async def test_only_once(self):
         session = _session()
         await session.stop()

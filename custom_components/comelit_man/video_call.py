@@ -97,6 +97,8 @@ class VideoCallSession:
     # Connection id the panel's replies to our in-call actuator command carry;
     # None until one is sent.
     _actuator_reply_conn: bytes | None = None
+    # The sequence number the device expects from us next on our own call.
+    _peer_expects: int | None = None
     # True once the current press's result is logged: the panel repeats its
     # reply every few seconds until the call ends.
     _actuator_result_logged: bool = False
@@ -690,6 +692,18 @@ class VideoCallSession:
         """Let the next call replace this one without a hang-up."""
         self._call_placed = False
 
+    def _sync_counter(self) -> None:
+        """Make the next frame carry the sequence number the device expects.
+
+        Our counter runs ahead: it also counts the empty "call accepted" frame,
+        which uses no number on the device's side.  The device ignores frames
+        with a gap before them, so a hang-up counted that way did nothing
+        (seen on a 6701W, 2026-12-29: its ack never moved).
+        """
+        if self._peer_expects is not None:
+            seq = (self._peer_expects - 1) & 0xFF
+            self._call_counter = (self._call_counter & 0xFF00FFFF) | (seq << 16)
+
     async def _hang_up(self) -> None:
         """Hang up a call we placed, as the Comelit app does.
 
@@ -711,6 +725,7 @@ class VideoCallSession:
         try:
             async with asyncio.timeout(_HANGUP_TIMEOUT), self._ctpp_lock:
                 media = self._media_ids
+                self._sync_counter()
                 await client.send_binary(
                     ctpp, encode_release(our_addr, entrance_addr, self._next_counter(), fin=media is None)
                 )
@@ -964,6 +979,7 @@ class VideoCallSession:
             # A new connection: a hang-up from here on must name this one.
             self._call_counter = call_ts
             self._peer_ack = None
+            self._peer_expects = None
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(VIDEO_RESPONSE_TIMEOUT):
                 await client.read_response(ctpp)
@@ -1317,8 +1333,9 @@ class VideoCallSession:
         """Track the device's sequence on the call's connection (for our ack byte)."""
         if not self._inbound:
             own = struct.pack("<I", self._call_counter)
-            if len(data) < 4 or data[2] != own[0] ^ 0x80 or data[3] != own[1]:
+            if len(data) < 6 or data[1] != 0x18 or data[2] != own[0] ^ 0x80 or data[3] != own[1]:
                 return
+            self._peer_expects = data[5]
         # DATA / DATA+FIN only (a SYN is a new ring on another connection),
         # and only frames that carry data consume a sequence number.
         if len(data) >= 8 and data[1] == 0x18 and data[0] in (0x40, 0x60) and struct.unpack_from(">H", data, 6)[0]:

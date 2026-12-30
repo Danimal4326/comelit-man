@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.0-beta.2
+
+### Bug fixes
+
+- **The new hang-up is no longer ignored by the panel** — beta.1 sent it with sequence numbers ahead of what the panel expected, so the call stayed up and Switch Panel could not work
+
 ## 1.10.0-beta.1
 
 ### Features
