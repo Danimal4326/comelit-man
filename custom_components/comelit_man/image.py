@@ -36,9 +36,9 @@ async def async_setup_entry(
 
 
 class LastRingImage(ComelitEntity, ImageEntity):
-    """Stores the JPEG snapshot captured when the last ring started passive video.
+    """The best JPEG from the first seconds of the last ring's video.
 
-    Updated only by async_start_inbound_video, before the ring event fires.
+    Updated shortly after the ring event, on the coordinator's ring_snapshot push.
     Never overwritten by outbound video initiation.
     """
 

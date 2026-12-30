@@ -102,7 +102,7 @@ The integration does not persist any state outside the config entry, so no manua
 | `camera.comelit_intercom_<name>` | RTSP stream from each additional configured camera |
 | `event.comelit_intercom_doorbell` | Fires `ring`, `missed_call`, and `door_opened` events for automations |
 | `button.comelit_intercom_answer_doorbell` | Start two-way audio on an active inbound call |
-| `image.comelit_intercom_last_ring_snapshot` | JPEG captured from video as the last ring arrived |
+| `image.comelit_intercom_last_ring_snapshot` | Best JPEG from the first seconds of the last ring's video; updates a moment after the ring |
 | `lock.comelit_intercom_<door_name>` | Same relay as the door button, with lock semantics for HomeKit/voice |
 | `binary_sensor.comelit_intercom_ringing` | On for 30 s after a ring |
 | `binary_sensor.comelit_intercom_connectivity` | Diagnostic — connection health |

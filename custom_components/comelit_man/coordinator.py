@@ -39,6 +39,7 @@ from .exceptions import AuthenticationError, DoorOpenError
 from .models import DeviceConfig, Door, PushEvent
 from .push import register_push, send_push_keepalive
 from .rtsp_server import LocalRtspServer
+from .snapshot import capture_best_frame
 from .video_call import VideoCallSession
 from .vip_listener import VipEventListener
 
@@ -138,9 +139,10 @@ class ComelitLocalCoordinator(DataUpdateCoordinator[DeviceConfig]):
         # Tracks whether we were connected on the last health-check so
         # disconnect / reconnect are logged exactly once per transition.
         self._connection_lost: bool = False
-        # Last JPEG snapshot captured when passive inbound video started.
-        # Set before the ring event fires; never overwritten by outbound video.
+        # Best JPEG from the first seconds of the last ring's video (see
+        # _schedule_ring_snapshot); never overwritten by outbound video.
         self._last_ring_snapshot: bytes | None = None
+        self._snapshot_task: asyncio.Task[None] | None = None
         # Ring dedup + missed-call state.  Lives here (not in the VIP
         # listener) because the listener is recreated after every video
         # session — listener-local state would be wiped while the device
@@ -674,12 +676,6 @@ class ComelitLocalCoordinator(DataUpdateCoordinator[DeviceConfig]):
         self._last_ring_mono = now
         self._inbound_answered = False
         self._pending_inbound_ring = entrance_addr
-        # Video is already flowing, so a warm frame makes the snapshot free.
-        session = self._video_session
-        if session is not None and session.rtp_receiver is not None:
-            frame = session.rtp_receiver.latest_frame
-            if frame is not None:
-                self._last_ring_snapshot = frame
         _LOGGER.info("Ring during active video (entrance=%s ring_ts=0x%08X)", entrance_addr, ring_ts)
         self._on_push_event(
             PushEvent(
@@ -687,6 +683,31 @@ class ComelitLocalCoordinator(DataUpdateCoordinator[DeviceConfig]):
                 apt_address=entrance_addr,
                 timestamp=time.time(),
             )
+        )
+        if self._video_session is not None:
+            self._schedule_ring_snapshot(self._video_session, entrance_addr)
+
+    def _schedule_ring_snapshot(self, session: VideoCallSession, entrance_addr: str) -> None:
+        """Pick this ring's picture from its first seconds of video, in the background.
+
+        Each time a better one is stored, a ``ring_snapshot`` push tells the
+        image entity.
+        """
+        if self._snapshot_task is not None:
+            self._snapshot_task.cancel()
+
+        def get_frame() -> bytes | None:
+            receiver = session.rtp_receiver
+            return receiver.latest_frame if receiver is not None else None
+
+        def store(frame: bytes) -> None:
+            self._last_ring_snapshot = frame
+            self._on_push_event(PushEvent(event_type="ring_snapshot", apt_address=entrance_addr, timestamp=time.time()))
+
+        self._snapshot_task = self.config_entry.async_create_background_task(
+            self.hass,
+            capture_best_frame(get_frame, lambda: session.active and self._video_session is session, store),
+            "comelit-ring-snapshot",
         )
 
     def _on_call_idle(self, addresses: list[str]) -> None:
@@ -773,25 +794,9 @@ class ComelitLocalCoordinator(DataUpdateCoordinator[DeviceConfig]):
             if self._rtsp_server:
                 self._rtsp_server.mark_ready()
             await self._notify_video_state_change()
-            # Capture snapshot before firing ring so the image entity is ready
-            # when automations react to the event.
-            if session.rtp_receiver is not None:
-                snapshot = session.rtp_receiver.latest_frame
-                if snapshot is None:
-                    with contextlib.suppress(Exception):
-                        snapshot = await asyncio.wait_for(session.rtp_receiver.get_jpeg_frame(), timeout=2.0)
-                if snapshot is not None:
-                    self._last_ring_snapshot = snapshot
-            # The ring event already fired on the INVITE (_on_inbound_ring);
-            # tell the image entity its snapshot is stored.
+            # The ring event already fired on the INVITE (_on_inbound_ring).
             self._pending_inbound_ring = entrance_addr
-            self._on_push_event(
-                PushEvent(
-                    event_type="ring_snapshot",
-                    apt_address=entrance_addr,
-                    timestamp=time.time(),
-                )
-            )
+            self._schedule_ring_snapshot(session, entrance_addr)
             _LOGGER.info("Inbound video ready (entrance=%s)", entrance_addr)
 
     def _ring_recent(self) -> bool:

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Last-ring picture is no longer black** — the first video frame of a ring is often black. The picture is now the best frame of the first 2.5 seconds. Idea and scoring from [superkekko's fork](https://github.com/superkekko/Comelit-intercom-HomeAssistant)
+- **Last-ring picture updates when the bell rings during a video call** — the new picture was stored, but Home Assistant was not told
 - **Quieter log after an actuator press** — the panel repeats its reply every few seconds until the call ends; the result is now logged once per press (repeats at debug)
 - The client no longer needs a running event loop to be created (`time.monotonic()` instead of the loop's clock); no change in Home Assistant
 
