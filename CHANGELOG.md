@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Quieter log after an actuator press** — the panel repeats its reply every few seconds until the call ends; the result is now logged once per press (repeats at debug)
+- The client no longer needs a running event loop to be created (`time.monotonic()` instead of the loop's clock); no change in Home Assistant
+
 ## 1.9.1
 
 ### Bug fixes

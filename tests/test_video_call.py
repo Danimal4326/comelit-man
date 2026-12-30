@@ -794,6 +794,18 @@ class TestAsyncOpenActuatorOnCtpp:
         assert session._peer_ack == 0x11
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(("cause", "text"), [(0, "accepted the actuator"), (8, "refused the actuator")])
+    async def test_repeated_reply_is_logged_once_per_press(self, caplog, cause, text):
+        """The panel repeats its reply until the call ends; each press logs one result."""
+        session = self._make_session()
+        with caplog.at_level("INFO", logger="custom_components.comelit_man.video_call"):
+            for presses in (1, 2):
+                session._active = True
+                await self._press(session)
+                await self._run_monitor(session, [self._release("c5be", cause)] * 5)
+                assert caplog.text.count(text) == presses
+
+    @pytest.mark.asyncio
     async def test_real_release_after_actuator_still_ends_the_call(self):
         session = self._make_session()
         session._inbound = True

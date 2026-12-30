@@ -92,6 +92,9 @@ class VideoCallSession:
     # Connection id the panel's replies to our in-call actuator command carry;
     # None until one is sent.
     _actuator_reply_conn: bytes | None = None
+    # True once the current press's result is logged: the panel repeats its
+    # reply every few seconds until the call ends.
+    _actuator_result_logged: bool = False
 
     # Channel names opened by start() — cleaned up on stop without
     # disconnecting the shared client.
@@ -1196,6 +1199,9 @@ class VideoCallSession:
         _LOGGER.debug("Actuator reply on connection %s: %s", data[2:4].hex(), data.hex())
         if len(data) >= 11 and struct.unpack_from(">HH", data, 6) == (0x0003, 0x000E):
             cause = data[10]
+            if self._actuator_result_logged:
+                return True
+            self._actuator_result_logged = True
             if cause:
                 _LOGGER.warning("The panel refused the actuator command (cause %d)", cause)
             else:
@@ -1394,6 +1400,7 @@ class VideoCallSession:
         async with self._ctpp_lock:
             # The panel answers on the same id with the top bit flipped.
             self._actuator_reply_conn = bytes([init[2] ^ 0x80, init[3]])
+            self._actuator_result_logged = False
             await self._client.send_binary(ctpp, init)
             await asyncio.sleep(_ACTUATOR_INIT_PAUSE)
             await self._client.send_binary(
