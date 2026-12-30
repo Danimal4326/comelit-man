@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Bug fixes
+
+- **Live view and sound from outside the home network** — Home Assistant's STUN/TURN servers are now passed to go2rtc, which otherwise only offers its LAN address. Some networks, mobile ones in particular, may still need a TURN server or a VPN
+
 ## 1.10.0-beta.2
 
 ### Bug fixes

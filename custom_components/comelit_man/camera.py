@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import aiohttp
 from homeassistant.components.camera import Camera, CameraEntityFeature
@@ -18,7 +18,7 @@ from homeassistant.components.camera.webrtc import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from webrtc_models import RTCIceCandidateInit
+from webrtc_models import RTCIceCandidateInit, RTCIceServer
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -52,6 +52,16 @@ STREAM_CONNECT_GRACE = 20.0
 STREAM_IDLE_POLL = 1.0
 
 PARALLEL_UPDATES = 0
+
+
+def _ice_server_for_go2rtc(server: RTCIceServer) -> dict[str, Any]:
+    """Return an ICE server as go2rtc wants it: urls always a list, no nulls."""
+    data: dict[str, Any] = {"urls": [server.urls] if isinstance(server.urls, str) else list(server.urls)}
+    if server.username is not None:
+        data["username"] = server.username
+    if server.credential is not None:
+        data["credential"] = server.credential
+    return data
 
 
 async def async_setup_entry(
@@ -317,7 +327,9 @@ class ComelitIntercomCamera(ComelitEntity, Camera):
                     data = msg.json()
                     mtype = data.get("type")
                     value = data.get("value")
-                    if mtype == "webrtc/answer":
+                    if mtype in ("webrtc", "webrtc/answer"):
+                        if isinstance(value, dict):  # the answer to an object offer
+                            value = value.get("sdp")
                         _LOGGER.debug("WebRTC %s: answer from go2rtc (%d bytes)", session_id, len(value or ""))
                         send_message(WebRTCAnswer(answer=value))
                     elif mtype == "webrtc/candidate" and value:
@@ -335,7 +347,20 @@ class ComelitIntercomCamera(ComelitEntity, Camera):
         self._webrtc_sessions[session_id] = (ws, task)
         buffered = self._pending_candidates.pop(session_id, [])
         try:
-            await ws.send_json({"type": "webrtc/offer", "value": offer_sdp})
+            # The object form of the offer carries Home Assistant's STUN/TURN
+            # servers.  Its own go2rtc is configured with none, so without them
+            # it only offers its LAN address and no one can watch from outside.
+            ice_servers = self.async_get_webrtc_client_configuration().configuration.ice_servers
+            await ws.send_json(
+                {
+                    "type": "webrtc",
+                    "value": {
+                        "type": "offer",
+                        "sdp": offer_sdp,
+                        "ice_servers": [_ice_server_for_go2rtc(server) for server in ice_servers],
+                    },
+                }
+            )
             for candidate in buffered:
                 await ws.send_json({"type": "webrtc/candidate", "value": candidate})
         except Exception as err:
