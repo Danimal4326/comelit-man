@@ -10,7 +10,7 @@ Home Assistant custom component for the **Comelit 6701W** WiFi video intercom. C
 - **Live intercom video** — view the door camera stream directly in HA dashboards via local RTSP + WebRTC
 - **Two-way audio** — hear the entrance and talk back from the doorbell card (mic requires an HTTPS origin — see below)
 - **Doorbell events** — automations trigger on ring, missed call, or door opened; passive inbound video starts on ring without answering (other stations keep ringing until you do)
-- **Answer-station card** — built-in WebRTC player using HA's native signaling; works on the local URL and remotely via Nabu Casa TURN
+- **Answer-station card** — built-in WebRTC player using HA's native signaling; works on the local URL and [remotely](#remote-viewing)
 - **Last-ring snapshot** — image entity holding a JPEG captured as each ring's video starts
 - **100% local** — all call handling stays on your LAN; the cloud is only involved when you view remotely
 
@@ -77,7 +77,7 @@ Changing this setting reloads the integration automatically.
 
 - **Single concurrent video session** — only one video stream can be active at a time. Starting a second session stops the first.
 - **WiFi sleep** — the 6701W disconnects from WiFi when idle (no active call). Wake it physically (ring the bell, or press a button) before testing network connectivity. The integration reconnects automatically once the device wakes.
-- **No cloud** — requires direct LAN access to the device. Remote access via VPN or a reverse proxy is your responsibility.
+- **No cloud** — requires direct LAN access to the device. Reaching Home Assistant from outside is up to you; see [Remote viewing](#remote-viewing) for what the video needs.
 - **Fixed RTSP port** — the integration uses a fixed RTSP port (8557). If another process is using that port at HA startup, the video feed will not work. Change the port in HA configuration or free up 8557.
 - **Door open timing** — when video is active, pressing a door button opens the door then stops video after 10 seconds. This matches the Android app's behavior.
 
@@ -164,6 +164,34 @@ States: **Idle** (picture + doorbell badge + **Start call**) → **Ringing** (li
 | HTTPS (Nabu Casa remote, or local TLS) | ✅ | ✅ — tap the mic chip after Answer |
 
 Pressing **Answer** unmutes entrance audio, tells the device to open its audio channel, and (on HTTPS) starts transmitting your mic. Latency for talk-back is bounded to well under a second.
+
+### Remote viewing
+
+Buttons and ring notifications work wherever you can reach Home Assistant. Call video and sound are different: they use WebRTC, which connects your phone directly to Home Assistant. A reverse proxy or a tunnel (such as Cloudflare Tunnel) carries the page and the buttons, but not the call.
+
+| Away from home | What you need |
+|---|---|
+| Wi-Fi that allows direct connections | Nothing extra. Home Assistant's default STUN servers are used |
+| Mobile data, strict guest or company Wi-Fi | Often a relay (TURN), or a VPN to your home network |
+
+**Do I need a relay?** Turn off Wi-Fi on your phone and press **Start call**. If the buttons work but the picture never appears, the direct connection is probably blocked. The idle picture is no test: it comes from another camera and can use HLS, which does go through a proxy or tunnel.
+
+**Setting up a relay.** The integration uses whatever TURN servers Home Assistant knows about:
+
+- **Home Assistant Cloud (Nabu Casa)** includes one, so there is nothing to set up.
+- **Cloudflare Realtime TURN** has a free monthly allowance. Its logins expire after 48 hours at most, so use an integration that renews them, such as [Cloudflare TURN](https://github.com/luiscast84/ha-cloudflare-turn) (a separate project). This combination works over mobile data with a 6701W.
+- **Your own server** (e.g. coturn) goes in `configuration.yaml`. This replaces Home Assistant's default STUN servers, so list one as well if you need it:
+
+  ```yaml
+  web_rtc:
+    ice_servers:
+      - url: stun:stun.example.com:3478
+      - url: turn:turn.example.com:3478
+        username: !secret turn_username
+        credential: !secret turn_password
+  ```
+
+Reload the dashboard afterwards. The relay is only used when a direct connection fails, and the call stays encrypted between your phone and Home Assistant. To talk back you also need HTTPS, as described above.
 
 ### Doorbell Notifications
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **README: Remote viewing** — when calls need a relay (TURN) away from home, and how to set one up
+
 ## 1.10.0-beta.3
 
 ### Bug fixes
