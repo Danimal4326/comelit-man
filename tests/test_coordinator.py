@@ -36,6 +36,13 @@ def _make_config() -> DeviceConfig:
     )
 
 
+def _run_background_tasks(coordinator):
+    """Let the coordinator's background tasks really run."""
+    coordinator.config_entry.async_create_background_task.side_effect = lambda _hass, coro, _name: (
+        asyncio.ensure_future(coro)
+    )
+
+
 def _make_coordinator(*, with_client: bool = False) -> ComelitLocalCoordinator:
     """Create a coordinator with all HA dependencies mocked out."""
     hass = MagicMock()
@@ -78,6 +85,7 @@ def _make_coordinator(*, with_client: bool = False) -> ComelitLocalCoordinator:
     coordinator._connection_lost = False
     coordinator._ctpp_init_ts = 0
     coordinator._last_ring_snapshot = None
+    coordinator._snapshot_task = None
     coordinator._recent_rings = {}
     coordinator._last_ring_mono = None
     coordinator._inbound_answered = False
@@ -1586,22 +1594,30 @@ class TestOnRingDuringVideo:
         assert coord._last_ring_mono is not None
         assert coord._inbound_answered is False
 
-    def test_warm_frame_updates_snapshot(self):
+    async def test_updates_the_ring_picture(self):
+        """The picture is stored and the image entity told (it used to miss this)."""
         coord, events = self._coord_with_events()
-        session = MagicMock()
-        session.rtp_receiver.latest_frame = b"\xff\xd8warm"
-        coord._video_session = session
-        coord._on_ring_during_video("SB100001", 0x27EEAB1C)
+        _run_background_tasks(coord)
+        coord._video_session = MagicMock(active=True)
+        coord._video_session.rtp_receiver.latest_frame = b"\xff\xd8warm"
+        with patch("custom_components.comelit_man.snapshot.score_jpeg", return_value=50.0):
+            coord._on_ring_during_video("SB100001", 0x27EEAB1C)
+            await asyncio.sleep(0.05)
         assert coord._last_ring_snapshot == b"\xff\xd8warm"
+        assert [e.event_type for e in events] == ["ring", "ring_snapshot"]
+        coord._snapshot_task.cancel()
 
-    def test_no_frame_leaves_snapshot(self):
-        coord, events = self._coord_with_events()
-        coord._last_ring_snapshot = b"\xff\xd8old"
-        session = MagicMock()
-        session.rtp_receiver.latest_frame = None
-        coord._video_session = session
-        coord._on_ring_during_video("SB100001", 0x27EEAB1C)
-        assert coord._last_ring_snapshot == b"\xff\xd8old"
+    async def test_a_new_ring_restarts_the_picture_search(self):
+        coord, _events = self._coord_with_events()
+        _run_background_tasks(coord)
+        coord._video_session = MagicMock(active=True, rtp_receiver=None)
+        coord._on_ring_during_video("SB100001", 1)
+        first = coord._snapshot_task
+        coord._on_ring_during_video("SB100001", 2)
+        await asyncio.sleep(0.01)
+        assert first.cancelled()
+        assert not coord._snapshot_task.done()
+        coord._snapshot_task.cancel()
 
     def test_no_session_still_fires(self):
         """Session may have just torn down — event still fires."""
@@ -1783,42 +1799,29 @@ class TestAsyncStartInboundVideo:
         assert coord._video_session is session
         assert coord._video_ready_event.is_set()
         coord._rtsp_server.mark_ready.assert_called_once()
-        # the ring itself fired on the INVITE; video readiness only refreshes the snapshot
-        assert [e.event_type for e in events] == ["ring_snapshot"]
+        # the ring itself fired on the INVITE; the picture follows in the background
+        assert events == []
         assert coord._pending_inbound_ring == "SB100001"
 
     @pytest.mark.asyncio
-    async def test_snapshot_captured_before_ring(self):
+    async def test_picks_the_ring_picture_without_holding_up_the_ring(self):
         coord, events = self._coord()
-        session = self._session(frame=b"\xff\xd8warm")
-
-        with patch("custom_components.comelit_man.coordinator.VideoCallSession", return_value=session):
-            await coord.async_start_inbound_video("SB100001", 0x1234)
-
-        assert coord.last_ring_snapshot == b"\xff\xd8warm"
-
-    @pytest.mark.asyncio
-    async def test_snapshot_awaited_when_no_warm_frame(self):
-        coord, _events = self._coord()
+        _run_background_tasks(coord)
         session = self._session(frame=None)
-        session.rtp_receiver.get_jpeg_frame = AsyncMock(return_value=b"\xff\xd8fresh")
 
-        with patch("custom_components.comelit_man.coordinator.VideoCallSession", return_value=session):
+        with (
+            patch("custom_components.comelit_man.coordinator.VideoCallSession", return_value=session),
+            patch("custom_components.comelit_man.snapshot.score_jpeg", return_value=50.0),
+            patch("custom_components.comelit_man.snapshot.SNAPSHOT_POLL", 0.01),
+        ):
             await coord.async_start_inbound_video("SB100001", 0x1234)
+            assert coord.last_ring_snapshot is None
+            session.rtp_receiver.latest_frame = b"\xff\xd8fresh"
+            await asyncio.sleep(0.05)
 
         assert coord.last_ring_snapshot == b"\xff\xd8fresh"
-
-    @pytest.mark.asyncio
-    async def test_snapshot_failure_is_tolerated(self):
-        coord, events = self._coord()
-        session = self._session(frame=None)
-        session.rtp_receiver.get_jpeg_frame = AsyncMock(side_effect=TimeoutError)
-
-        with patch("custom_components.comelit_man.coordinator.VideoCallSession", return_value=session):
-            await coord.async_start_inbound_video("SB100001", 0x1234)
-
-        assert coord.last_ring_snapshot is None
         assert [e.event_type for e in events] == ["ring_snapshot"]
+        coord._snapshot_task.cancel()
 
     @pytest.mark.asyncio
     async def test_backchannel_queue_attached(self):
@@ -1907,7 +1910,7 @@ class TestAsyncStartInboundVideo:
             await coord.async_start_inbound_video("SB100001", 0x1234)
 
         assert coord._video_session is session
-        assert [e.event_type for e in events] == ["ring_snapshot"]
+        assert events == []
 
 
 class TestCoordinatorRemainingPaths:

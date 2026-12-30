@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.10.0-beta.4
+
+### Bug fixes
+
+- **Last-ring picture is no longer black** — the first video frame of a ring is often black. The picture is now the best frame of the first 2.5 seconds. Idea and scoring from [superkekko's fork](https://github.com/superkekko/Comelit-intercom-HomeAssistant)
+- **Last-ring picture updates when the bell rings during a video call** — the new picture was stored, but Home Assistant was not told
+
+### Other changes
 
 - **README: Remote viewing** — when calls need a relay (TURN) away from home, and how to set one up
 
