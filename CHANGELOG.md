@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **A watched call stays on the same entrance panel at the 2-minute limit** — it was hung up and called again, which on a system with more than one entrance moves to the next panel (#5). It is now replaced without a hang-up. Not yet confirmed on the second panel
+- **Switch Panel is no longer experimental** — confirmed on a 6741W with two entrances, together with both doors and the hang-up (#5)
+
 ## 1.10.0
 
 ### Features

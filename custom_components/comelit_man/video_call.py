@@ -1549,12 +1549,19 @@ class VideoCallSession:
         )
 
     async def _auto_timeout_loop(self) -> None:
-        """Automatically stop the session after VIDEO_SESSION_TIMEOUT."""
+        """End the session after VIDEO_SESSION_TIMEOUT.
+
+        With an owner to tell, the owner stops it: only the owner knows whether
+        somebody is still watching.  A watched call is replaced without a
+        hang-up, because hanging up and calling back moves to the next entrance
+        panel (6741W with two entrances, issue #5).
+        """
         try:
             await asyncio.sleep(VIDEO_SESSION_TIMEOUT)
             _LOGGER.info("Video session timed out after %ds", VIDEO_SESSION_TIMEOUT)
-            await self._cleanup()
             if self._on_timeout:
                 self._on_timeout()
+            else:
+                await self._cleanup()
         except asyncio.CancelledError:
             pass

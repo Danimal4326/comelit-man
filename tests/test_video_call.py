@@ -888,8 +888,8 @@ class TestAutoTimeoutLoop:
         return session
 
     @pytest.mark.asyncio
-    async def test_timeout_fires_cleanup_and_on_timeout(self):
-        """When sleep completes, _cleanup runs and on_timeout callback fires."""
+    async def test_timeout_leaves_stopping_to_the_owner(self):
+        """on_timeout fires with the call still up: only the owner knows if it is watched."""
         called = []
         session = self._make_session(on_timeout=lambda: called.append(True))
 
@@ -897,7 +897,7 @@ class TestAutoTimeoutLoop:
             await session._auto_timeout_loop()
 
         assert called == [True]
-        assert session._active is False
+        assert session._active is True
 
     @pytest.mark.asyncio
     async def test_cancelled_error_exits_cleanly(self):
