@@ -265,11 +265,6 @@ class TestSwitchPanel:
         coordinator.async_switch_panel.side_effect = RuntimeError("no")
         await button.async_press()  # logged, not raised
 
-    @pytest.mark.parametrize(("by_user", "expected"), [(True, ["4018", "4018", "6018", "start"]), (False, ["start"])])
-    async def test_restart_after_an_answered_ring_hangs_up(self):
-        order = await self._restart(by_user=False, inbound=True)
-        assert order == ["6018", "start"]
-
     async def test_restart_after_an_answered_ring_hangs_up(self):
         order = await self._restart(by_user=False, inbound=True)
         assert order == ["6018", "start"]
@@ -279,12 +274,55 @@ class TestSwitchPanel:
         """A user's restart hangs up first; an automatic one stays on the same entrance."""
         assert await self._restart(by_user=by_user, inbound=False) == expected
 
-    async def _restart(self, *, by_user, inbound):
+    @pytest.mark.parametrize(
+        ("watchers", "expected"),
+        [
+            (1, ["start"]),  # no hang-up: stays on the panel being watched
+            (0, ["4018", "4018", "6018"]),
+        ],
+    )
+    async def test_time_limit(self, watchers, expected):
+        """The 2-minute limit moved a watched call to the other panel (6741W, 2026-12-31)."""
+        old, order = self._old(inbound=False)
+        coord = self._coord(old)
+        coord._rtsp_server = MagicMock(client_count=watchers)
+        coord._ensure_vip_listener = AsyncMock()
+        coord.hass = MagicMock()
+        tasks = []
+        coord.config_entry = MagicMock()
+        coord.config_entry.async_create_background_task = lambda _hass, coro, _name: tasks.append(
+            asyncio.ensure_future(coro)
+        )
+        old._on_timeout = coord._on_video_call_end
+        with (
+            patch("custom_components.comelit_man.video_call.VIDEO_SESSION_TIMEOUT", 0),
+            patch("custom_components.comelit_man.coordinator.VideoCallSession") as new,
+        ):
+            new.return_value.start = AsyncMock(side_effect=lambda: order.append("start"))
+            old._timeout_task = asyncio.create_task(old._auto_timeout_loop())
+            await old._timeout_task
+            await asyncio.gather(*tasks)
+        assert len(tasks) == 1
+        assert order == expected
+        assert not old.active
+        assert coord._video_session is (new.return_value if watchers else None)
+
+    async def test_time_limit_without_an_owner_hangs_up(self):
+        old, order = self._old(inbound=False)
+        with patch("custom_components.comelit_man.video_call.VIDEO_SESSION_TIMEOUT", 0):
+            await old._auto_timeout_loop()
+        assert order == ["4018", "4018", "6018"]
+        assert not old.active
+
+    def _old(self, *, inbound):
         old = _session(media=None if inbound else (0x4353, 0x4354))
         old._inbound = inbound
         old._active = True
         order = []
         old._client.send_binary.side_effect = lambda _ch, frame: order.append(frame[:2].hex())
+        return old, order
+
+    def _coord(self, old):
         coord = _coordinator(old)
         del coord.async_start_video
         coord._config = old._config
@@ -296,6 +334,11 @@ class TestSwitchPanel:
         coord._pending_inbound_ring = None
         coord._on_stop_video = []
         coord._on_video_state_change = []
+        return coord
+
+    async def _restart(self, *, by_user, inbound):
+        old, order = self._old(inbound=inbound)
+        coord = self._coord(old)
         with patch("custom_components.comelit_man.coordinator.VideoCallSession") as new:
             new.return_value.start = AsyncMock(side_effect=lambda: order.append("start"))
             await coord.async_start_video(by_user=by_user)
